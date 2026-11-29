@@ -6,7 +6,12 @@ dotenv.config();
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
-  CORS_ORIGINS: z.string().default('http://localhost:3000'),
+  WEB_ADMIN_URL: z.string().url().default('http://localhost:3001'),
+  CORS_ORIGINS: z.string().default('http://localhost:3000,http://localhost:3001'),
+  ALLOW_PUBLIC_REGISTRATION: z
+    .string()
+    .default('false')
+    .transform((v) => v === 'true'),
   DATABASE_URL: z
     .string()
     .default('postgresql://edu_ai_user:dev_placeholder@localhost:5432/edu_ai_db?schema=public'),

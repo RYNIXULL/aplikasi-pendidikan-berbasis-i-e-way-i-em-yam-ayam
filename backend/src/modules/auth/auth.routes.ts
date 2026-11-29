@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { env } from '../../config/env';
+import { AppError } from '../../common/errors';
 import { authRateLimiter } from '../../common/middleware/rateLimit';
 import { requireAuth } from '../../common/middleware/auth';
 import { validateBody } from '../../common/middleware/validate';
@@ -17,6 +19,13 @@ export const authRouter = Router();
 
 authRouter.post('/register', authRateLimiter, validateBody(registerSchema), async (req, res, next) => {
   try {
+    if (!env.ALLOW_PUBLIC_REGISTRATION) {
+      throw new AppError(
+        403,
+        'REGISTRATION_CLOSED',
+        'Pendaftaran akun mandiri ditutup. Silakan hubungi Admin Sekolah Anda untuk mendapatkan akun.',
+      );
+    }
     const result = await authService.register(req.body, {
       requestId: req.requestId,
       ipAddress: req.ip,
@@ -94,6 +103,23 @@ authRouter.post(
         { message: 'If the email is registered, password reset instructions have been queued.' },
         202,
       );
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+authRouter.post(
+  '/verify-reset-token',
+  authRateLimiter,
+  async (req, res, next) => {
+    try {
+      const token = typeof req.body?.resetToken === 'string' ? req.body.resetToken.trim() : '';
+      if (token.length < 16) {
+        throw new AppError(400, 'VALIDATION_ERROR', 'Token tidak valid.');
+      }
+      const data = await authService.verifyResetToken(token);
+      sendSuccess(req, res, data);
     } catch (err) {
       next(err);
     }

@@ -14,7 +14,24 @@ datasource db {
 enum UserRole {
   TEACHER
   STUDENT
+  SCHOOL_ADMIN
   ADMIN
+}
+
+enum SchoolStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  SUSPENDED
+  REJECTED
+}
+
+enum SchoolLevel {
+  SD
+  SMP
+  SMA
+  SMK
+  PERGURUAN_TINGGI
+  LAINNYA
 }
 
 enum UserStatus {
@@ -132,20 +149,61 @@ enum ProgressStatus {
 }
 
 // =========================
-// Domain A: Users & Auth (5 Tables)
+// Domain A: Schools, Users & Auth (6 Tables)
 // =========================
+
+model School {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name              String       @db.VarChar(180)
+  slug              String       @unique @db.VarChar(120)
+  schoolCode        String       @unique @map("school_code") @db.VarChar(24)
+  npsn              String?      @db.VarChar(32)
+  level             SchoolLevel  @default(SMA)
+  address           String?      @db.VarChar(300)
+  city              String?      @db.VarChar(100)
+  province          String?      @db.VarChar(100)
+  contactEmail      String       @map("contact_email") @db.VarChar(255)
+  contactPhone      String?      @map("contact_phone") @db.VarChar(40)
+  status            SchoolStatus @default(PENDING_APPROVAL)
+  rejectionReason   String?      @map("rejection_reason") @db.VarChar(500)
+  maxTeachers       Int          @default(50) @map("max_teachers")
+  maxStudents       Int          @default(1000) @map("max_students")
+  aiDailyQuotaLimit Int          @default(50) @map("ai_daily_quota_limit")
+  approvedById             String?      @map("approved_by_id") @db.Uuid
+  approvedAt               DateTime?    @map("approved_at") @db.Timestamptz(6)
+  privacyPolicyVersion     String?      @map("privacy_policy_version") @db.VarChar(32)
+  dpaAcceptedAt            DateTime?    @map("dpa_accepted_at") @db.Timestamptz(6)
+  dpaAcceptedByName        String?      @map("dpa_accepted_by_name") @db.VarChar(150)
+  parentalConsentConfirmed Boolean      @default(false) @map("parental_consent_confirmed")
+  createdAt                DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                DateTime?    @map("deleted_at") @db.Timestamptz(6)
+
+  approvedBy User?       @relation("SchoolApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  users      User[]      @relation("SchoolUsers")
+  classrooms Classroom[]
+
+  @@index([status], map: "idx_schools_status")
+  @@map("schools")
+}
 
 model User {
   id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId     String?    @map("school_id") @db.Uuid
   email        String     @db.VarChar(255)
-  passwordHash String     @map("password_hash")
-  role         UserRole
-  status       UserStatus @default(ACTIVE)
-  lastLoginAt  DateTime?  @map("last_login_at") @db.Timestamptz(6)
+  passwordHash       String     @map("password_hash")
+  role               UserRole
+  status             UserStatus @default(ACTIVE)
+  mustChangePassword Boolean    @default(false) @map("must_change_password")
+  passwordChangedAt  DateTime?  @map("password_changed_at") @db.Timestamptz(6)
+  privacyConsentAt   DateTime?  @map("privacy_consent_at") @db.Timestamptz(6)
+  lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(6)
   createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(6)
 
+  school              School?              @relation("SchoolUsers", fields: [schoolId], references: [id], onDelete: SetNull)
+  approvedSchools     School[]             @relation("SchoolApprovedBy")
   profile             UserProfile?
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
@@ -167,6 +225,7 @@ model User {
   learningActivities  LearningActivity[]
 
   @@index([role], map: "idx_users_role")
+  @@index([schoolId, role], map: "idx_users_school_role")
   @@map("users")
 }
 
@@ -212,12 +271,14 @@ model RefreshToken {
 }
 
 model PasswordResetToken {
-  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
-  tokenHash String    @unique @map("token_hash") @db.Char(64)
-  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
-  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  tokenHash      String    @unique @map("token_hash") @db.Char(64)
+  purpose        String    @default("RESET") @db.VarChar(24)
+  issuedByUserId String?   @map("issued_by_user_id") @db.Uuid
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt         DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -461,6 +522,7 @@ model AiUsageLog {
 
 model Classroom {
   id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId        String?         @map("school_id") @db.Uuid
   teacherId       String          @map("teacher_id") @db.Uuid
   name            String          @db.VarChar(150)
   subject         String          @db.VarChar(100)
@@ -473,6 +535,7 @@ model Classroom {
   updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt       DateTime?       @map("deleted_at") @db.Timestamptz(6)
 
+  school             School?             @relation(fields: [schoolId], references: [id], onDelete: SetNull)
   teacher            User                @relation(fields: [teacherId], references: [id], onDelete: Restrict)
   members            ClassroomMember[]
   materials          ClassroomMaterial[]
@@ -483,6 +546,7 @@ model Classroom {
   analytics          LearningAnalytics[]
 
   @@index([teacherId, status], map: "idx_classrooms_teacher")
+  @@index([schoolId, status], map: "idx_classrooms_school")
   @@map("classrooms")
 }
 

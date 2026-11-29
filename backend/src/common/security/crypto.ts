@@ -8,6 +8,7 @@ export interface AccessTokenPayload {
   sub: string;
   role: UserRole;
   jti: string;
+  mcp?: boolean;
 }
 
 export async function hashPassword(plain: string): Promise<string> {
@@ -27,11 +28,16 @@ export async function verifyPassword(hash: string, plain: string): Promise<boole
   }
 }
 
-export function signAccessToken(userId: string, role: UserRole): { token: string; expiresInSeconds: number } {
+export function signAccessToken(
+  userId: string,
+  role: UserRole,
+  mustChangePassword = false,
+): { token: string; expiresInSeconds: number } {
   const payload: AccessTokenPayload = {
     sub: userId,
     role,
     jti: crypto.randomUUID(),
+    ...(mustChangePassword ? { mcp: true } : {}),
   };
   const token = jwt.sign(payload, env.JWT_ACCESS_SECRET, {
     expiresIn: env.JWT_ACCESS_EXPIRES_SECONDS,

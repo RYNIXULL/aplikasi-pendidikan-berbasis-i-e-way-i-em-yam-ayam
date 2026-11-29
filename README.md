@@ -6,7 +6,9 @@ A production-oriented, modular educational learning platform built with **Flutte
 
 ## Architecture & Documentation
 
-All architecture, database, API, and decision records live under `docs/`:
+All architecture, database, API, feature showcase, practicum report, and decision records live under `docs/`:
+- `docs/laporan-praktikum.md` — Complete academic practicum report (BAB I–V) with 23 embedded Android app screenshots (also available as Word `.docx` at `docs/Laporan_Praktikum_EduForge_AI.docx`)
+- `docs/feature-documentation.md` — Complete visual feature documentation with 23 Android app screenshots (Onboarding, Auth, Teacher Workspace, Student Workspace)
 - `docs/architecture.md` — 4-tier system architecture, security boundaries, workflows
 - `docs/erd.md` — 24-table PostgreSQL + `pgvector` schema, indexes, cascades, RBAC rules
 - `docs/api-contract.md` — `/api/v1` public REST contracts, `/internal/v1` HMAC AI contracts, structured JSON schemas

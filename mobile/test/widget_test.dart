@@ -1,7 +1,10 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:edu_ai_mobile/core/network/api_client.dart';
 import 'package:edu_ai_mobile/core/router/app_router.dart';
 import 'package:edu_ai_mobile/core/storage/token_storage.dart';
 import 'package:edu_ai_mobile/core/theme/app_theme.dart';
@@ -10,9 +13,15 @@ import 'package:edu_ai_mobile/core/widgets/app_buttons.dart';
 import 'package:edu_ai_mobile/core/widgets/app_cards.dart';
 import 'package:edu_ai_mobile/core/widgets/app_states.dart';
 import 'package:edu_ai_mobile/core/widgets/app_toast.dart';
+import 'package:edu_ai_mobile/features/authentication/login_screen.dart';
+import 'package:edu_ai_mobile/features/profile/profile_screen.dart';
+import 'package:edu_ai_mobile/features/student/assessments/student_assessments_screen.dart';
 import 'package:edu_ai_mobile/features/student/dashboard/student_dashboard_screen.dart';
 import 'package:edu_ai_mobile/features/student/educational_games/game_engine_screen.dart';
+import 'package:edu_ai_mobile/features/teacher/ai_generator/teacher_ai_generator_screen.dart';
+import 'package:edu_ai_mobile/features/teacher/content_editor/content_result_viewer_screen.dart';
 import 'package:edu_ai_mobile/features/teacher/dashboard/teacher_dashboard_screen.dart';
+import 'package:edu_ai_mobile/features/teacher/documents/teacher_documents_screen.dart';
 import 'package:edu_ai_mobile/shared/models/models.dart';
 import 'package:edu_ai_mobile/shared/providers/app_providers.dart';
 
@@ -33,13 +42,20 @@ void main() {
       expect(teacher.subjectSpecialty, 'Biologi');
     });
 
-    test('InMemoryTokenStorage saves, reads, and clears tokens', () async {
+    test('InMemoryTokenStorage saves, reads, and clears tokens and persists server URL', () async {
       final storage = InMemoryTokenStorage();
       await storage.saveTokens(accessToken: 'acc-1', refreshToken: 'ref-1');
+      await storage.saveApiBaseUrl('http://10.203.180.126:3000/api/v1');
+      await storage.saveCachedUserJson('{"id":"u-1"}');
       expect(await storage.readAccessToken(), 'acc-1');
       expect(await storage.readRefreshToken(), 'ref-1');
+      expect(await storage.readApiBaseUrl(), 'http://10.203.180.126:3000/api/v1');
+      expect(await storage.readCachedUserJson(), '{"id":"u-1"}');
       await storage.clearTokens();
       expect(await storage.readAccessToken(), isNull);
+      expect(await storage.readCachedUserJson(), isNull);
+      // Persisted custom Server URL must remain intact even after logout
+      expect(await storage.readApiBaseUrl(), 'http://10.203.180.126:3000/api/v1');
     });
 
     test('GameConfigModel parses declarative config JSON', () {
@@ -327,6 +343,285 @@ void main() {
 
       expect(result, isNotNull);
       expect(result!.score, 100);
+    });
+  });
+
+  group('Audit Fix Tests — Quiz Review, Profile Edit & Forgot Password', () {
+    testWidgets('QuizResultReviewScreen renders score, KKM status, and explanation', (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+          attemptResultProvider('att-1').overrideWith(
+            (ref) async => {
+              'attemptId': 'att-1',
+              'assessmentTitle': 'Kuis Pencernaan',
+              'status': 'GRADED',
+              'totalScore': 90,
+              'maxScore': 100,
+              'percentage': 90.0,
+              'passed': true,
+              'items': [
+                {
+                  'questionOrder': 1,
+                  'prompt': 'Enzim pemecah protein di lambung?',
+                  'studentAnswer': 'Pepsin',
+                  'correctAnswer': 'Pepsin',
+                  'explanation': 'Pepsin memecah protein menjadi pepton.',
+                  'isCorrect': true,
+                  'awardedPoints': 90,
+                  'maxPoints': 100,
+                  'requiresManualGrading': false,
+                },
+              ],
+            },
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const QuizResultReviewScreen(attemptId: 'att-1'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Kuis Pencernaan'), findsOneWidget);
+      expect(find.text('90.0%'), findsOneWidget);
+      expect(find.text('Lulus KKM'), findsOneWidget);
+      expect(find.textContaining('Pepsin memecah protein'), findsOneWidget);
+    });
+
+    testWidgets('ProfileScreen exposes Edit Profil and Ubah Kata Sandi controls', (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(authControllerProvider.notifier).setAuthenticatedUserForTest(
+            const UserModel(
+              id: 't-1',
+              email: 'budi@example.com',
+              role: UserRole.teacher,
+              fullName: 'Budi Santoso',
+            ),
+          );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const ProfileScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Edit Profil'), findsOneWidget);
+      expect(find.text('Ubah Kata Sandi'), findsOneWidget);
+      expect(find.text('Server API'), findsOneWidget);
+    });
+
+    test('AuthController.restoreSession restores saved URL & cached session on network failure',
+        () async {
+      final storage = InMemoryTokenStorage();
+      await storage.saveTokens(accessToken: 'acc-live', refreshToken: 'ref-live');
+      await storage.saveApiBaseUrl('http://10.203.180.126:3000/api/v1');
+      await storage.saveCachedUserJson(
+        jsonEncode({
+          'id': 't-1',
+          'email': 'budi.guru@example.com',
+          'role': 'TEACHER',
+          'fullName': 'Budi Santoso',
+        }),
+      );
+
+      final offlineDio = Dio(BaseOptions(baseUrl: 'http://10.203.180.126:3000/api/v1'));
+      offlineDio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError,
+                error: 'No route to host',
+              ),
+            );
+          },
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          tokenStorageProvider.overrideWithValue(storage),
+          apiClientProvider.overrideWithValue(
+            ApiClient(
+              tokenStorage: storage,
+              dio: offlineDio,
+              onSessionExpired: () {},
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(authControllerProvider.notifier).restoreSession();
+
+      expect(container.read(apiBaseUrlProvider), 'http://10.203.180.126:3000/api/v1');
+      final authState = container.read(authControllerProvider);
+      expect(authState.isAuthenticated, isTrue);
+      expect(authState.user?.fullName, 'Budi Santoso');
+      expect(await storage.readAccessToken(), 'acc-live');
+    });
+
+    testWidgets('LoginScreen exposes Lupa Kata Sandi trigger', (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const LoginScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Lupa Kata Sandi?'), findsOneWidget);
+    });
+
+    testWidgets('ContentResultViewerScreen navigates slides interactively without downloading',
+        (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const ContentResultViewerScreen(
+              contentId: 'cnt-ppt-1',
+              initialContent: {
+                'id': 'cnt-ppt-1',
+                'title': 'Perancangan Web Studio 2R1F',
+                'contentType': 'PRESENTATION',
+                'status': 'DRAFT',
+                'subject': 'e bisnis',
+                'currentVersion': {
+                  'payload': {
+                    'title': 'Perancangan Web Studio 2R1F',
+                    'slides': [
+                      {
+                        'slide_number': 1,
+                        'layout': 'title_slide',
+                        'title': 'Perancangan Web Studio 2R1F',
+                        'subtitle': 'Strategi E-Bisnis UMKM',
+                        'content': ['Fokus Desain Web'],
+                        'speaker_notes': 'Buka presentasi dengan pengenalan studio.',
+                        'source_reference': {'page': 6},
+                      },
+                      {
+                        'slide_number': 2,
+                        'layout': 'title_content',
+                        'title': 'Tiga Prinsip Kerja',
+                        'content': ['Ketepatan Solusi', 'Kinerja Tanpa Kompromi'],
+                        'speaker_notes': 'Jelaskan tiga prinsip utama.',
+                        'source_reference': {'page': 7},
+                      },
+                    ],
+                  },
+                },
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Slide 1 / 2'), findsWidgets);
+      expect(find.text('Strategi E-Bisnis UMKM'), findsOneWidget);
+      expect(find.text('Catatan Pembicara'), findsOneWidget);
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Slide 2 / 2'), findsWidgets);
+      expect(find.text('Tiga Prinsip Kerja'), findsOneWidget);
+      expect(find.text('Ketepatan Solusi'), findsOneWidget);
+    });
+
+    testWidgets('TeacherAiGeneratorScreen shows direct Lihat action on SUCCEEDED jobs',
+        (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+          teacherDocumentsProvider.overrideWith((ref) async => const []),
+          teacherAiQuotaProvider.overrideWith(
+            (ref) async => {'jobsRemainingToday': 10, 'dailyJobLimit': 20},
+          ),
+          teacherAiJobsProvider.overrideWith(
+            (ref) async => [
+              {
+                'id': 'job-1',
+                'status': 'SUCCEEDED',
+                'contentType': 'PRESENTATION',
+                'progress': 100,
+                'generatedContent': {
+                  'id': 'cnt-ppt-1',
+                  'title': 'Slide Web Design 2R1F',
+                  'status': 'DRAFT',
+                },
+              },
+            ],
+          ),
+          teacherContentsProvider.overrideWith(
+            (ref) async => [
+              {
+                'id': 'cnt-ppt-1',
+                'title': 'Slide Web Design 2R1F',
+                'contentType': 'PRESENTATION',
+                'status': 'DRAFT',
+                'subject': 'e bisnis',
+              },
+            ],
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const TeacherAiGeneratorScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.drag(find.byType(ListView), const Offset(0, -450));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Lihat'), findsOneWidget);
+      expect(find.byTooltip('Lihat Hasil'), findsOneWidget);
     });
   });
 }

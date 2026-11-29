@@ -84,6 +84,8 @@ class DeterministicMockProvider(AIProvider):
         first_page = int(hint.get("first_page") or 1)
         snippet = str(hint.get("snippet") or "Konsep utama berdasarkan materi sumber.")
         game_type = str(hint.get("game_type") or "word_matching")
+        raw_req_count = hint.get("requested_count")
+        req_count = int(raw_req_count) if isinstance(raw_req_count, int) and raw_req_count > 0 else None
 
         data: dict[str, Any]
         if response_schema is DocumentAnalysisPayload:
@@ -188,44 +190,52 @@ class DeterministicMockProvider(AIProvider):
                 "unfound_info_flags": [],
             }
         elif response_schema is PresentationPayload:
+            total_slides = req_count if req_count and req_count >= 2 else 2
+            slides: list[dict[str, Any]] = [
+                {
+                    "slide_number": 1,
+                    "layout": "title_slide",
+                    "title": title,
+                    "subtitle": f"Mata Pelajaran: {subject}",
+                    "content": [],
+                    "speaker_notes": "Buka kelas dengan menjelaskan tujuan pembelajaran.",
+                    "visual_suggestions": ["Diagram pengantar topik"],
+                    "source_reference": {"page": first_page},
+                }
+            ]
+            for idx in range(2, total_slides + 1):
+                is_last = idx == total_slides and total_slides >= 3
+                slides.append(
+                    {
+                        "slide_number": idx,
+                        "layout": "summary_slide" if is_last else "title_content",
+                        "title": f"Ringkasan {title}" if is_last else f"Konsep Inti Bagian {idx - 1}",
+                        "content": [snippet[:100], f"Penerapan konsep poin {idx - 1} pada contoh nyata"],
+                        "speaker_notes": f"Tekankan poin kunci slide {idx} dari halaman sumber.",
+                        "visual_suggestions": [f"Skema alur konsep bagian {idx - 1}"],
+                        "source_reference": {"page": first_page},
+                    }
+                )
             data = {
                 "title": title,
                 "theme_style": "clean_academic",
-                "slides": [
-                    {
-                        "slide_number": 1,
-                        "layout": "title_slide",
-                        "title": title,
-                        "subtitle": f"Mata Pelajaran: {subject}",
-                        "content": [],
-                        "speaker_notes": "Buka kelas dengan menjelaskan tujuan pembelajaran.",
-                        "visual_suggestions": ["Diagram pengantar topik"],
-                        "source_reference": {"page": first_page},
-                    },
-                    {
-                        "slide_number": 2,
-                        "layout": "title_content",
-                        "title": "Konsep Inti",
-                        "content": [snippet[:100], "Penerapan konsep pada contoh nyata"],
-                        "speaker_notes": "Tekankan poin kunci dari halaman sumber.",
-                        "visual_suggestions": ["Skema alur konsep"],
-                        "source_reference": {"page": first_page},
-                    },
-                ],
+                "slides": slides,
             }
         elif response_schema is FlashcardsPayload:
+            total_cards = req_count if req_count else 1
             data = {
                 "title": f"Flashcards {title}",
                 "cards": [
                     {
-                        "id": "fc1",
-                        "front": f"Apa konsep utama dalam {title}?",
+                        "id": f"fc{idx}",
+                        "front": f"Apa konsep utama #{idx} dalam {title}?",
                         "back": snippet[:140],
-                        "term": title,
+                        "term": f"{title} ({idx})",
                         "topic": subject,
                         "difficulty": "easy",
                         "source_reference": {"page": first_page},
                     }
+                    for idx in range(1, total_cards + 1)
                 ],
             }
         elif response_schema is MindMapPayload:

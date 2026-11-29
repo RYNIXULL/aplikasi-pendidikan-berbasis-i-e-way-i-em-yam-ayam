@@ -30,6 +30,95 @@ final studentAssessmentsProvider =
 class StudentAssessmentsScreen extends ConsumerWidget {
   const StudentAssessmentsScreen({super.key});
 
+  Future<void> _handleAssessmentTap(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> assessment,
+  ) async {
+    final attempts = ((assessment['attempts'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final maxAttempts = (assessment['maxAttempts'] as num?)?.toInt() ?? 1;
+    final assessmentStatus = (assessment['status'] ?? 'PUBLISHED').toString();
+
+    final inProgress = attempts.cast<Map<String, dynamic>?>().firstWhere(
+          (a) => a?['status']?.toString() == 'IN_PROGRESS',
+          orElse: () => null,
+        );
+    if (inProgress != null) {
+      await _startQuiz(context, ref, assessment);
+      return;
+    }
+
+    final completed = attempts.cast<Map<String, dynamic>?>().firstWhere(
+          (a) => a?['status']?.toString() == 'GRADED' || a?['status']?.toString() == 'SUBMITTED',
+          orElse: () => null,
+        );
+
+    final canStartNew = assessmentStatus == 'PUBLISHED' && attempts.length < maxAttempts;
+
+    if (completed != null && !canStartNew) {
+      await _openReview(context, completed['id'].toString());
+      return;
+    }
+
+    if (completed != null && canStartNew) {
+      final choice = await showModalBottomSheet<String>(
+        context: context,
+        useRootNavigator: true,
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text((assessment['title'] ?? 'Evaluasi').toString(),
+                    style: Theme.of(ctx).textTheme.titleLarge),
+                const SizedBox(height: 6),
+                Text(
+                  'Percobaan terpakai: ${attempts.length} dari $maxAttempts.',
+                  style: Theme.of(ctx).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 16),
+                PrimaryButton(
+                  label: 'Lihat Hasil & Pembahasan Terakhir',
+                  icon: LucideIcons.fileCheck2,
+                  onPressed: () => Navigator.of(ctx).pop('review'),
+                ),
+                const SizedBox(height: 10),
+                SecondaryButton(
+                  label: 'Kerjakan Percobaan Baru',
+                  icon: LucideIcons.play,
+                  onPressed: () => Navigator.of(ctx).pop('start'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      if (!context.mounted) return;
+      if (choice == 'review') {
+        await _openReview(context, completed['id'].toString());
+      } else if (choice == 'start') {
+        await _startQuiz(context, ref, assessment);
+      }
+      return;
+    }
+
+    await _startQuiz(context, ref, assessment);
+  }
+
+  Future<void> _openReview(BuildContext context, String attemptId) async {
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => QuizResultReviewScreen(attemptId: attemptId),
+      ),
+    );
+  }
+
   Future<void> _startQuiz(BuildContext context, WidgetRef ref, Map<String, dynamic> assessment) async {
     final id = assessment['id'].toString();
     try {
@@ -46,7 +135,7 @@ class StudentAssessmentsScreen extends ConsumerWidget {
           .toList();
 
       if (!context.mounted) return;
-      await Navigator.of(context).push(
+      await Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute<void>(
           builder: (_) => QuizRunnerScreen(
             attemptId: attempt['id'].toString(),
@@ -96,16 +185,30 @@ class StudentAssessmentsScreen extends ConsumerWidget {
                 final lastAttempt =
                     attempts.isNotEmpty ? Map<String, dynamic>.from(attempts.first as Map) : null;
                 final lastStatus = lastAttempt?['status']?.toString();
+                final lastPct = lastAttempt != null
+                    ? double.tryParse('${lastAttempt['percentage'] ?? ''}')
+                    : null;
+                final maxAttempts = (a['maxAttempts'] as num?)?.toInt() ?? 1;
+
+                final subtitleParts = <String>[
+                  if (cls['name'] != null) cls['name'].toString(),
+                  if (lastPct != null && lastStatus == 'GRADED')
+                    'Nilai terakhir: ${lastPct.toStringAsFixed(1)}%',
+                  'Percobaan: ${attempts.length}/$maxAttempts',
+                ];
 
                 return ContentCard(
                   title: (a['title'] ?? '').toString(),
                   contentTypeLabel: '${counts['questions'] ?? 0} soal',
-                  statusLabel: lastStatus ?? 'KERJAKAN',
-                  statusColor:
-                      lastStatus == 'GRADED' ? AppColors.success : AppColors.primary,
+                  statusLabel: lastStatus == 'GRADED'
+                      ? 'LIHAT HASIL'
+                      : (lastStatus ?? 'KERJAKAN'),
+                  statusColor: lastStatus == 'GRADED'
+                      ? AppColors.success
+                      : (lastStatus == 'SUBMITTED' ? AppColors.warning : AppColors.primary),
                   subject: cls['subject']?.toString(),
-                  subtitle: cls['name']?.toString(),
-                  onTap: () => _startQuiz(context, ref, a),
+                  subtitle: subtitleParts.join(' • '),
+                  onTap: () => _handleAssessmentTap(context, ref, a),
                 );
               },
             );
@@ -211,44 +314,71 @@ class _QuizRunnerScreenState extends ConsumerState<QuizRunnerScreen> {
   @override
   Widget build(BuildContext context) {
     if (_result != null) {
-      final pct = (_result!['percentage'] as num?)?.toDouble() ?? 0;
+      final rawPct = _result!['percentage'];
+      final pct = rawPct is num ? rawPct.toDouble() : double.tryParse('${rawPct ?? 0}') ?? 0.0;
       final passed = _result!['passed'] as bool?;
       return Scaffold(
         appBar: AppBar(title: const Text('Hasil Evaluasi')),
-        body: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                passed == true ? LucideIcons.award : LucideIcons.clipboardCheck,
-                size: 56,
-                color: passed == true ? AppColors.success : AppColors.primary,
-              ),
-              const SizedBox(height: 16),
-              Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 8),
-              Text(
-                '${pct.toStringAsFixed(1)}%',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 38),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _result!['hasPendingManualGrading'] == true
-                    ? 'Nilai pilihan ganda telah dihitung. Soal esai menunggu penilaian pengajar.'
-                    : (passed == true
-                        ? 'Selamat, Anda memenuhi standar kelulusan.'
-                        : 'Terus pelajari materi untuk meningkatkan skor Anda.'),
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 24),
-              PrimaryButton(
-                label: 'Kembali ke Daftar Tugas',
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ],
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  passed == true ? LucideIcons.award : LucideIcons.clipboardCheck,
+                  size: 56,
+                  color: passed == true ? AppColors.success : AppColors.primary,
+                ),
+                const SizedBox(height: 16),
+                Text(widget.title,
+                    textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 8),
+                Text(
+                  '${pct.toStringAsFixed(1)}%',
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 38),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _result!['hasPendingManualGrading'] == true
+                      ? 'Nilai pilihan ganda telah dihitung. Soal esai menunggu penilaian pengajar.'
+                      : (passed == true
+                          ? 'Selamat, Anda memenuhi standar kelulusan.'
+                          : 'Terus pelajari materi untuk meningkatkan skor Anda.'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 24),
+                SecondaryButton(
+                  label: 'Lihat Pembahasan Lengkap',
+                  icon: LucideIcons.fileCheck2,
+                  onPressed: () {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute<void>(
+                        builder: (_) => QuizResultReviewScreen(attemptId: widget.attemptId),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                PrimaryButton(
+                  label: 'Kembali ke Daftar Tugas',
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
           ),
+        ),
+      );
+    }
+
+    if (widget.questions.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.title)),
+        body: const EmptyState(
+          icon: LucideIcons.clipboardList,
+          title: 'Soal Tidak Tersedia',
+          description: 'Evaluasi ini belum memiliki butir soal.',
         ),
       );
     }
@@ -274,73 +404,248 @@ class _QuizRunnerScreenState extends ConsumerState<QuizRunnerScreen> {
             ),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AppProgressIndicator(
-              value: (_index + 1) / widget.questions.length,
-              label: 'Soal ${_index + 1} dari ${widget.questions.length}',
-            ),
-            const SizedBox(height: 18),
-            Expanded(
-              child: ListView(
-                children: [
-                  Text(q.prompt, style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 16),
-                  if (q.questionType == 'MULTIPLE_CHOICE' || q.questionType == 'TRUE_FALSE')
-                    ...q.options.map((opt) {
-                      final selected = currentAnswer == opt;
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        child: RadioListTile<String>(
-                          value: opt,
-                          groupValue: currentAnswer.isEmpty ? null : currentAnswer,
-                          title: Text(opt),
-                          activeColor: AppColors.primary,
-                          selected: selected,
-                          onChanged: (v) {
-                            if (v != null) setState(() => _answers[q.id] = v);
-                          },
+      body: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppProgressIndicator(
+                value: (_index + 1) / widget.questions.length,
+                label: 'Soal ${_index + 1} dari ${widget.questions.length}',
+              ),
+              const SizedBox(height: 18),
+              Expanded(
+                child: ListView(
+                  children: [
+                    Text(q.prompt, style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 16),
+                    if (q.questionType == 'MULTIPLE_CHOICE' || q.questionType == 'TRUE_FALSE')
+                      ...q.options.map((opt) {
+                        final selected = currentAnswer == opt;
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: RadioListTile<String>(
+                            value: opt,
+                            groupValue: currentAnswer.isEmpty ? null : currentAnswer,
+                            title: Text(opt),
+                            activeColor: AppColors.primary,
+                            selected: selected,
+                            onChanged: (v) {
+                              if (v != null) setState(() => _answers[q.id] = v);
+                            },
+                          ),
+                        );
+                      })
+                    else
+                      TextFormField(
+                        key: ValueKey(q.id),
+                        initialValue: currentAnswer,
+                        maxLines: q.questionType == 'ESSAY' ? 6 : 2,
+                        decoration: const InputDecoration(
+                          hintText: 'Tuliskan jawaban Anda di sini...',
                         ),
-                      );
-                    })
-                  else
-                    TextFormField(
-                      key: ValueKey(q.id),
-                      initialValue: currentAnswer,
-                      maxLines: q.questionType == 'ESSAY' ? 6 : 2,
-                      decoration: const InputDecoration(
-                        hintText: 'Tuliskan jawaban Anda di sini...',
+                        onChanged: (v) => _answers[q.id] = v,
                       ),
-                      onChanged: (v) => _answers[q.id] = v,
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  if (_index > 0)
+                    Expanded(
+                      child: SecondaryButton(
+                        label: 'Sebelumnya',
+                        onPressed: () => setState(() => _index--),
+                      ),
                     ),
+                  if (_index > 0) const SizedBox(width: 12),
+                  Expanded(
+                    child: PrimaryButton(
+                      label: _index == widget.questions.length - 1 ? 'Kumpulkan' : 'Lanjut',
+                      isLoading: _submitting,
+                      onPressed: _index == widget.questions.length - 1
+                          ? () => _submitAttempt()
+                          : () => setState(() => _index++),
+                    ),
+                  ),
                 ],
               ),
-            ),
-            Row(
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+final attemptResultProvider =
+    FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, attemptId) async {
+  try {
+    final res = await ref
+        .read(apiClientProvider)
+        .dio
+        .get<Map<String, dynamic>>('${ApiPaths.attempts}/$attemptId/result');
+    return (res.data?['data'] as Map<String, dynamic>?) ?? {};
+  } on DioException catch (e) {
+    throw AppFailure.fromDioError(e);
+  }
+});
+
+class QuizResultReviewScreen extends ConsumerWidget {
+  const QuizResultReviewScreen({super.key, required this.attemptId});
+
+  final String attemptId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final asyncRes = ref.watch(attemptResultProvider(attemptId));
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Hasil & Pembahasan')),
+      body: SafeArea(
+        top: false,
+        child: asyncRes.when(
+          loading: () => const LoadingState(message: 'Memuat hasil evaluasi...'),
+          error: (err, _) => ErrorState(
+            message: err is AppFailure ? err.message : err.toString(),
+            onRetry: () => ref.invalidate(attemptResultProvider(attemptId)),
+          ),
+          data: (data) {
+            final pct = double.tryParse('${data['percentage'] ?? 0}') ?? 0.0;
+            final totalScore = double.tryParse('${data['totalScore'] ?? 0}') ?? 0.0;
+            final maxScore = double.tryParse('${data['maxScore'] ?? 0}') ?? 0.0;
+            final passed = data['passed'] as bool?;
+            final status = (data['status'] ?? 'GRADED').toString();
+            final items = (data['items'] as List?) ?? const [];
+
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
               children: [
-                if (_index > 0)
-                  Expanded(
-                    child: SecondaryButton(
-                      label: 'Sebelumnya',
-                      onPressed: () => setState(() => _index--),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      children: [
+                        Text(
+                          (data['assessmentTitle'] ?? 'Evaluasi').toString(),
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '${pct.toStringAsFixed(1)}%',
+                          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                                fontSize: 36,
+                                color: passed == true ? AppColors.success : AppColors.primary,
+                              ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Skor ${totalScore.toStringAsFixed(0)} / ${maxScore.toStringAsFixed(0)} poin',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        const SizedBox(height: 10),
+                        SubjectBadge(
+                          label: status == 'SUBMITTED'
+                              ? 'Menunggu Penilaian Esai'
+                              : (passed == true ? 'Lulus KKM' : 'Belum Memenuhi KKM'),
+                          color: status == 'SUBMITTED'
+                              ? AppColors.warning
+                              : (passed == true ? AppColors.success : AppColors.error),
+                        ),
+                      ],
                     ),
                   ),
-                if (_index > 0) const SizedBox(width: 12),
-                Expanded(
-                  child: PrimaryButton(
-                    label: _index == widget.questions.length - 1 ? 'Kumpulkan' : 'Lanjut',
-                    isLoading: _submitting,
-                    onPressed: _index == widget.questions.length - 1
-                        ? () => _submitAttempt()
-                        : () => setState(() => _index++),
-                  ),
                 ),
+                const SizedBox(height: 18),
+                Text('Rincian Jawaban & Pembahasan', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 10),
+                ...items.whereType<Map>().map((raw) {
+                  final item = Map<String, dynamic>.from(raw);
+                  final isCorrect = item['isCorrect'] as bool?;
+                  final pending = item['requiresManualGrading'] == true;
+                  final badgeColor = pending
+                      ? AppColors.warning
+                      : (isCorrect == true ? AppColors.success : AppColors.error);
+                  final badgeLabel = pending
+                      ? 'Menunggu Nilai'
+                      : (isCorrect == true
+                          ? 'Benar (+${item['awardedPoints']}/${item['maxPoints']})'
+                          : 'Salah (${item['awardedPoints']}/${item['maxPoints']})');
+
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              SubjectBadge(label: 'Soal #${item['questionOrder'] ?? ''}'),
+                              SubjectBadge(label: badgeLabel, color: badgeColor),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Text((item['prompt'] ?? '').toString(),
+                              style: Theme.of(context).textTheme.titleMedium),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Jawaban Anda: ${(item['studentAnswer'] ?? '(Tidak dijawab)').toString()}',
+                            style: Theme.of(context).textTheme.bodyLarge,
+                          ),
+                          if (item['correctAnswer'] != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'Kunci Jawaban: ${item['correctAnswer']}',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(color: AppColors.success, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                          if (item['explanation'] != null &&
+                              item['explanation'].toString().trim().isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .primary
+                                    .withValues(alpha: 0.06),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'Pembahasan: ${item['explanation']}',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            ),
+                          ],
+                          if (item['teacherFeedback'] != null &&
+                              item['teacherFeedback'].toString().trim().isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              'Catatan Pengajar: ${item['teacherFeedback']}',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(color: AppColors.info, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }),
               ],
-            ),
-          ],
+            );
+          },
         ),
       ),
     );

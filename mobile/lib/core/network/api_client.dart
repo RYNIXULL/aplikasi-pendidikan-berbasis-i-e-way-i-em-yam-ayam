@@ -69,13 +69,43 @@ class _AuthQueuedInterceptor extends QueuedInterceptor {
   Future<void> onError(DioException err, ErrorInterceptorHandler handler) async {
     final statusCode = err.response?.statusCode;
     final alreadyRetried = err.requestOptions.extra['_retried'] == true;
-    final isRefreshCall = err.requestOptions.path.endsWith(ApiPaths.refresh);
+    final path = err.requestOptions.path;
+    final isAuthPublic = path.endsWith(ApiPaths.login) ||
+        path.endsWith(ApiPaths.register) ||
+        path.endsWith(ApiPaths.refresh) ||
+        path.endsWith(ApiPaths.forgotPassword) ||
+        path.endsWith(ApiPaths.resetPassword);
 
-    if (statusCode == 401 && !alreadyRetried && !isRefreshCall) {
+    if (statusCode == 401 && !alreadyRetried && !isAuthPublic) {
+      // If another queued request already rotated the access token, retry with it directly
+      final currentAccess = await tokenStorage.readAccessToken();
+      final failedAuthHeader = err.requestOptions.headers['Authorization']?.toString();
+      if (currentAccess != null &&
+          currentAccess.isNotEmpty &&
+          failedAuthHeader != null &&
+          failedAuthHeader != 'Bearer $currentAccess') {
+        try {
+          final retryOpts = err.requestOptions;
+          retryOpts.extra['_retried'] = true;
+          retryOpts.headers['Authorization'] = 'Bearer $currentAccess';
+          final retriedResponse = await dio.fetch<dynamic>(retryOpts);
+          return handler.resolve(retriedResponse);
+        } catch (_) {
+          // Fall through to normal refresh flow if latest access token also failed
+        }
+      }
+
       final refreshToken = await tokenStorage.readRefreshToken();
       if (refreshToken != null && refreshToken.isNotEmpty) {
         try {
-          final refreshDio = Dio(BaseOptions(baseUrl: dio.options.baseUrl));
+          final refreshDio = Dio(
+            BaseOptions(
+              baseUrl: dio.options.baseUrl,
+              connectTimeout: AppConfig.connectTimeout,
+              receiveTimeout: AppConfig.receiveTimeout,
+              headers: const {'Content-Type': 'application/json'},
+            ),
+          );
           final refreshResp = await refreshDio.post<Map<String, dynamic>>(
             ApiPaths.refresh,
             data: {'refreshToken': refreshToken},
@@ -93,9 +123,15 @@ class _AuthQueuedInterceptor extends QueuedInterceptor {
             final retriedResponse = await dio.fetch<dynamic>(retryOpts);
             return handler.resolve(retriedResponse);
           }
+        } on DioException catch (refreshErr) {
+          final refreshCode = refreshErr.response?.statusCode;
+          if (refreshCode == 401 || refreshCode == 403) {
+            await tokenStorage.clearTokens();
+            onSessionExpired();
+          }
+          return handler.next(err);
         } catch (_) {
-          await tokenStorage.clearTokens();
-          onSessionExpired();
+          // Non-auth unexpected error during refresh: preserve stored session tokens
           return handler.next(err);
         }
       }

@@ -49,32 +49,98 @@ class StudentProgressScreen extends ConsumerWidget {
                 if (graded.isNotEmpty) ...[
                   Card(
                     child: Padding(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.fromLTRB(14, 16, 18, 14),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Tren Nilai Evaluasi', style: Theme.of(context).textTheme.titleMedium),
+                          Text('Tren Nilai Evaluasi (%)',
+                              style: Theme.of(context).textTheme.titleMedium),
                           const SizedBox(height: 16),
                           SizedBox(
-                            height: 160,
+                            height: 190,
                             child: LineChart(
                               LineChartData(
                                 minY: 0,
                                 maxY: 100,
-                                gridData: const FlGridData(show: false),
+                                gridData: FlGridData(
+                                  show: true,
+                                  drawVerticalLine: false,
+                                  horizontalInterval: 25,
+                                  getDrawingHorizontalLine: (_) => FlLine(
+                                    color: Theme.of(context).dividerColor.withValues(alpha: 0.35),
+                                    strokeWidth: 1,
+                                    dashArray: const [4, 4],
+                                  ),
+                                ),
                                 borderData: FlBorderData(show: false),
-                                titlesData: const FlTitlesData(show: false),
+                                lineTouchData: LineTouchData(
+                                  touchTooltipData: LineTouchTooltipData(
+                                    getTooltipItems: (spots) => spots
+                                        .map((s) => LineTooltipItem(
+                                              'Uji #${s.x.toInt() + 1}: ${s.y.toStringAsFixed(1)}%',
+                                              const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 12,
+                                              ),
+                                            ))
+                                        .toList(),
+                                  ),
+                                ),
+                                titlesData: FlTitlesData(
+                                  rightTitles:
+                                      const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                  topTitles:
+                                      const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                  leftTitles: AxisTitles(
+                                    sideTitles: SideTitles(
+                                      showTitles: true,
+                                      interval: 25,
+                                      reservedSize: 36,
+                                      getTitlesWidget: (v, _) => Text(
+                                        '${v.toInt()}',
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                    ),
+                                  ),
+                                  bottomTitles: AxisTitles(
+                                    sideTitles: SideTitles(
+                                      showTitles: true,
+                                      interval: 1,
+                                      reservedSize: 26,
+                                      getTitlesWidget: (v, _) {
+                                        final idx = v.toInt();
+                                        if (idx < 0 || idx >= graded.length || v != idx.toDouble()) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return Padding(
+                                          padding: const EdgeInsets.only(top: 6),
+                                          child: Text(
+                                            '#${idx + 1}',
+                                            style: const TextStyle(fontSize: 11),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
                                 lineBarsData: [
                                   LineChartBarData(
                                     isCurved: true,
                                     color: AppColors.primary,
                                     barWidth: 3,
+                                    dotData: const FlDotData(show: true),
+                                    belowBarData: BarAreaData(
+                                      show: true,
+                                      color: AppColors.primary.withValues(alpha: 0.1),
+                                    ),
                                     spots: List.generate(graded.length, (i) {
                                       final att = Map<String, dynamic>.from(graded[i] as Map);
-                                      return FlSpot(
-                                        i.toDouble(),
-                                        (att['percentage'] as num?)?.toDouble() ?? 0,
-                                      );
+                                      final rawPct = att['percentage'];
+                                      final pctVal = rawPct is num
+                                          ? rawPct.toDouble()
+                                          : double.tryParse('${rawPct ?? 0}') ?? 0.0;
+                                      return FlSpot(i.toDouble(), pctVal);
                                     }),
                                   ),
                                 ],
@@ -100,7 +166,10 @@ class StudentProgressScreen extends ConsumerWidget {
                     final p = Map<String, dynamic>.from(raw);
                     final mat = (p['material'] as Map<String, dynamic>?) ?? {};
                     final cls = (p['classroom'] as Map<String, dynamic>?) ?? {};
-                    final pct = (p['completionPercentage'] as num?)?.toInt() ?? 0;
+                    final rawComp = p['completionPercentage'];
+                    final pct = rawComp is num
+                        ? rawComp.round()
+                        : (double.tryParse('${rawComp ?? 0}') ?? 0.0).round();
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
                       child: Padding(

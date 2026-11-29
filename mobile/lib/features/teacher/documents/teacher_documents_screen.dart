@@ -66,6 +66,7 @@ class _TeacherDocumentsScreenState extends ConsumerState<TeacherDocumentsScreen>
 
     final proceed = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (ctx) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
@@ -140,7 +141,33 @@ class _TeacherDocumentsScreenState extends ConsumerState<TeacherDocumentsScreen>
     }
   }
 
+  Future<void> _reprocessDoc(DocumentModel doc) async {
+    try {
+      await ref.read(apiClientProvider).dio.post<void>('${ApiPaths.documents}/${doc.id}/reprocess');
+      ref.invalidate(teacherDocumentsProvider);
+      if (!mounted) return;
+      AppToast.show(
+        context,
+        message: 'Dokumen "${doc.title}" dimasukkan kembali ke antrean pemrosesan.',
+        variant: ToastVariant.info,
+      );
+    } on DioException catch (e) {
+      if (!mounted) return;
+      AppToast.show(context, message: AppFailure.fromDioError(e).message, variant: ToastVariant.error);
+    }
+  }
+
   Future<void> _showAnalysisSheet(DocumentModel doc) async {
+    if (doc.status == 'FAILED') {
+      final retry = await ConfirmationDialog.show(
+        context,
+        title: 'Pemrosesan Dokumen Gagal',
+        message: 'Analisis AI sebelumnya gagal untuk "${doc.title}". Ingin memproses ulang dokumen ini?',
+        confirmLabel: 'Proses Ulang',
+      );
+      if (retry) await _reprocessDoc(doc);
+      return;
+    }
     try {
       final res = await ref
           .read(apiClientProvider)
@@ -154,6 +181,7 @@ class _TeacherDocumentsScreenState extends ConsumerState<TeacherDocumentsScreen>
 
       await showModalBottomSheet<void>(
         context: context,
+        useRootNavigator: true,
         isScrollControlled: true,
         builder: (ctx) => DraggableScrollableSheet(
           expand: false,

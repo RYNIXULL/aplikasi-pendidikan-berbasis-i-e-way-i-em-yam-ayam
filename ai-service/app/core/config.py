@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     internal_hmac_secret: str = "dev-only-internal-hmac-secret-replace-32"
 
     ai_provider: str = "gemini"
+    agent_bridge_dir: str = ""
+    agent_bridge_timeout_seconds: int = 240
     gemini_api_key: str = ""
     gemini_model_fast: str = "gemini-2.5-flash"
     gemini_model_quality: str = "gemini-2.5-flash"

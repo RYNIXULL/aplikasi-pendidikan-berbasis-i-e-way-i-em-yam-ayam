@@ -19,10 +19,17 @@ from app.schemas.contracts import (
     ValidationReport,
     WorksheetPayload,
 )
+from app.validation.pii_guard import (
+    format_pii_warning,
+    sanitize_chunks_for_llm,
+    sanitize_text_for_llm,
+)
 from app.validation.validators import (
+    resolve_requested_count,
     validate_crossword_geometry,
     validate_page_references,
     validate_quiz_semantics,
+    validate_requested_item_count,
 )
 
 T = TypeVar("T", bound=BaseModel)
@@ -51,17 +58,22 @@ def _valid_page_set(chunks: list[Any]) -> set[int]:
 
 
 async def run_document_analysis(provider: AIProvider, req: AnalyzeRequest) -> GenerationEnvelope:
-    context = build_grounded_context_block(req.chunks)
+    safe_chunks, pii_counts = sanitize_chunks_for_llm(req.chunks)
+    safe_title, title_counts = sanitize_text_for_llm(req.title)
+    for k, v in title_counts.items():
+        pii_counts[k] = pii_counts.get(k, 0) + v
+
+    context = build_grounded_context_block(safe_chunks)
     prompt = (
-        f"Analyze the following educational document titled '{req.title}' (subject: {req.subject}).\n"
+        f"Analyze the following educational document titled '{safe_title}' (subject: {req.subject}).\n"
         f"Extract the main topic, subtopics, key concepts with source_pages, definitions with source_page, "
         f"learning objectives, and chapter hierarchy.\n\n{context}"
     )
     hint = {
-        "title": req.title,
+        "title": safe_title,
         "subject": req.subject,
-        "first_page": req.chunks[0].page_start,
-        "snippet": req.chunks[0].content[:240],
+        "first_page": safe_chunks[0].page_start,
+        "snippet": safe_chunks[0].content[:240],
     }
 
     parsed, usage = await provider.analyze_document(
@@ -71,11 +83,21 @@ async def run_document_analysis(provider: AIProvider, req: AnalyzeRequest) -> Ge
         context_hint=hint,
     )
 
-    refs = [SourceReference(page=c.page_start, chunk_index=c.chunk_index) for c in req.chunks[:5]]
+    warnings: list[str] = []
+    pii_notice = format_pii_warning(pii_counts)
+    if pii_notice:
+        warnings.append(pii_notice)
+
+    refs = [SourceReference(page=c.page_start, chunk_index=c.chunk_index) for c in safe_chunks[:5]]
     return GenerationEnvelope(
         payload=parsed.model_dump(),
         source_references=refs,
-        validation_report=ValidationReport(schema_valid=True, grounding_verified=True, retry_count=0),
+        validation_report=ValidationReport(
+            schema_valid=True,
+            grounding_verified=True,
+            retry_count=0,
+            warnings=warnings,
+        ),
         usage=usage,
     )
 
@@ -86,8 +108,14 @@ async def run_content_generation(
     req: GenerationRequest,
 ) -> GenerationEnvelope:
     settings = get_settings()
-    context = build_grounded_context_block(req.chunks)
-    valid_pages = _valid_page_set(req.chunks)
+    safe_chunks, pii_counts = sanitize_chunks_for_llm(req.chunks)
+    safe_title, title_counts = sanitize_text_for_llm(req.document_title)
+    for k, v in title_counts.items():
+        pii_counts[k] = pii_counts.get(k, 0) + v
+    pii_notice = format_pii_warning(pii_counts)
+
+    context = build_grounded_context_block(safe_chunks)
+    valid_pages = _valid_page_set(safe_chunks)
 
     schema_map: dict[str, tuple[type[BaseModel], str, str]] = {
         "summary": (
@@ -132,18 +160,52 @@ async def run_content_generation(
         raise ValueError(f"Unsupported generation kind: {content_kind}")
 
     schema_cls, task_instruction, tier = schema_map[content_kind]
+    requested_count = resolve_requested_count(content_kind, req.config)
+    count_instruction = ""
+    if requested_count is not None:
+        count_templates = {
+            "presentation": (
+                f"STRICT COUNT REQUIREMENT: Generate EXACTLY {requested_count} slides in 'slides', "
+                f"numbered sequentially from 1 to {requested_count} (start with layout='title_slide', "
+                f"use 'title_content' or 'two_column' for body slides, and end with layout='summary_slide')."
+            ),
+            "quiz": (
+                f"STRICT COUNT REQUIREMENT: Generate EXACTLY {requested_count} distinct, non-duplicate questions in 'questions'."
+            ),
+            "flashcards": (
+                f"STRICT COUNT REQUIREMENT: Generate EXACTLY {requested_count} flashcards in 'cards'."
+            ),
+            "worksheet": (
+                f"STRICT COUNT REQUIREMENT: Generate EXACTLY {requested_count} learning activities in 'activities'."
+            ),
+            "summary": (
+                f"STRICT COUNT REQUIREMENT: Generate EXACTLY {requested_count} sections in 'detailed_summary' "
+                f"and at least {requested_count} concise bullet items in 'key_points'."
+            ),
+            "mind-map": (
+                f"STRICT COUNT REQUIREMENT: Generate EXACTLY {requested_count} primary branches in 'root.children'."
+            ),
+            "game": (
+                f"STRICT COUNT REQUIREMENT: Generate EXACTLY {requested_count} entries in 'entries' (for crossword) "
+                f"or EXACTLY {requested_count} items in 'items' (for all other game types)."
+            ),
+        }
+        count_instruction = f"\n{count_templates[content_kind]}"
+
     base_prompt = (
-        f"Task: {task_instruction}\n"
-        f"Document Title: {req.document_title}\n"
+        f"Task: {task_instruction}{count_instruction}\n"
+        f"Document Title: {safe_title}\n"
         f"Subject: {req.subject}\n"
         f"Configuration: {req.config}\n\n"
         f"{context}"
     )
     hint = {
-        "title": req.config.get("title") or req.document_title,
+        "title": req.config.get("title") or safe_title,
         "subject": req.subject,
-        "first_page": req.chunks[0].page_start,
-        "snippet": req.chunks[0].content[:240],
+        "content_kind": content_kind,
+        "requested_count": requested_count,
+        "first_page": safe_chunks[0].page_start,
+        "snippet": safe_chunks[0].content[:240],
         "game_type": req.game_type or req.config.get("gameType") or "word_matching",
     }
 
@@ -163,6 +225,8 @@ async def run_content_generation(
             total_usage = _merge_usage(total_usage, usage)
 
             warnings: list[str] = []
+            if pii_notice:
+                warnings.append(pii_notice)
             refs: list[SourceReference] = []
             grounding_ok = True
 
@@ -198,6 +262,8 @@ async def run_content_generation(
                 refs = parsed.source_references or [SourceReference(page=req.chunks[0].page_start)]
                 grounding_ok, w = validate_page_references(refs, valid_pages)
                 warnings.extend(w)
+
+            validate_requested_item_count(parsed, content_kind, requested_count)
 
             return GenerationEnvelope(
                 payload=parsed.model_dump(),

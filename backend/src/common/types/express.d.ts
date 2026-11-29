@@ -8,6 +8,7 @@ declare global {
         userId: string;
         role: UserRole;
         jti: string;
+        mustChangePassword: boolean;
       };
     }
   }

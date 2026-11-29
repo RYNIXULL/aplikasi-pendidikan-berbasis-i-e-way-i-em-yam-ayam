@@ -128,7 +128,7 @@ class TeacherDashboardScreen extends ConsumerWidget {
                     return DocumentCard(
                       title: (d['title'] ?? '').toString(),
                       subject: (d['subject'] ?? '').toString(),
-                      format: 'DOC',
+                      format: (d['fileFormat'] ?? 'PDF').toString(),
                       status: (d['status'] ?? 'UPLOADED').toString(),
                       progress: d['status'] == 'READY' ? 100 : 40,
                       onTap: () => context.go('/teacher/materials'),

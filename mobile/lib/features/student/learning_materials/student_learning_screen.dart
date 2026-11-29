@@ -99,7 +99,7 @@ class _StudentLearningScreenState extends ConsumerState<StudentLearningScreen> {
       return;
     }
 
-    await Navigator.of(context).push(
+    await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (_) => MaterialReaderScreen(
           materialId: materialId,
@@ -257,17 +257,20 @@ class _MaterialReaderScreenState extends ConsumerState<MaterialReaderScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _buildBody(context),
-          const SizedBox(height: 24),
-          PrimaryButton(
-            label: 'Tandai Materi Selesai',
-            icon: LucideIcons.circleCheck,
-            onPressed: _markCompleted,
-          ),
-        ],
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          children: [
+            _buildBody(context),
+            const SizedBox(height: 24),
+            PrimaryButton(
+              label: 'Tandai Materi Selesai',
+              icon: LucideIcons.circleCheck,
+              onPressed: _markCompleted,
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,13 +1,13 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/errors/app_failure.dart';
 import '../../core/widgets/app_buttons.dart';
 import '../../core/widgets/app_inputs.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../shared/models/models.dart';
 import '../../shared/providers/app_providers.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -40,6 +40,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             password: _passwordCtrl.text,
           );
       if (!mounted) return;
+      final role = ref.read(authControllerProvider).user?.role;
+      if (role == UserRole.admin || role == UserRole.schoolAdmin) {
+        await ref.read(authControllerProvider.notifier).logout();
+        if (!mounted) return;
+        AppToast.show(
+          context,
+          message: 'Akun Admin dikelola melalui Portal Web Admin EduForge AI.',
+          variant: ToastVariant.warning,
+        );
+        return;
+      }
       AppToast.show(context, message: 'Berhasil masuk ke akun Anda.', variant: ToastVariant.success);
     } on AppFailure catch (err) {
       if (!mounted) return;
@@ -49,12 +60,156 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  Future<void> _showForgotPasswordSheet() async {
+    final emailCtrl = TextEditingController(text: _emailCtrl.text.trim());
+    final tokenCtrl = TextEditingController();
+    final newPassCtrl = TextEditingController();
+    bool stepTwo = false;
+    bool busy = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Atur Ulang Kata Sandi', style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 6),
+              Text(
+                stepTwo
+                    ? 'Masukkan token reset yang diterima beserta kata sandi baru Anda.'
+                    : 'Masukkan email akun terdaftar untuk meminta token pengaturan ulang kata sandi.',
+                style: Theme.of(ctx).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 14),
+              if (!stepTwo) ...[
+                InputField(
+                  controller: emailCtrl,
+                  label: 'Email Terdaftar',
+                  hint: 'nama@example.com',
+                  prefixIcon: LucideIcons.mail,
+                  keyboardType: TextInputType.emailAddress,
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SecondaryButton(
+                        label: 'Sudah Punya Token',
+                        onPressed: () => setSheetState(() => stepTwo = true),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: PrimaryButton(
+                        label: 'Kirim Permintaan',
+                        icon: LucideIcons.send,
+                        isLoading: busy,
+                        onPressed: () async {
+                          if (!emailCtrl.text.contains('@')) {
+                            AppToast.show(ctx,
+                                message: 'Masukkan email yang valid.', variant: ToastVariant.warning);
+                            return;
+                          }
+                          setSheetState(() => busy = true);
+                          try {
+                            await ref.read(apiClientProvider).dio.post<Map<String, dynamic>>(
+                              ApiPaths.forgotPassword,
+                              data: {'email': emailCtrl.text.trim()},
+                            );
+                            if (ctx.mounted) {
+                              setSheetState(() {
+                                stepTwo = true;
+                                busy = false;
+                              });
+                              AppToast.show(
+                                ctx,
+                                message: 'Permintaan reset diproses. Silakan masukkan token reset.',
+                                variant: ToastVariant.info,
+                              );
+                            }
+                          } on DioException catch (e) {
+                            if (ctx.mounted) {
+                              setSheetState(() => busy = false);
+                              AppToast.show(ctx,
+                                  message: AppFailure.fromDioError(e).message,
+                                  variant: ToastVariant.error);
+                            }
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                InputField(
+                  controller: tokenCtrl,
+                  label: 'Token Reset',
+                  prefixIcon: LucideIcons.keyRound,
+                ),
+                const SizedBox(height: 12),
+                InputField(
+                  controller: newPassCtrl,
+                  label: 'Kata Sandi Baru',
+                  hint: 'Min. 8 karakter (huruf besar, kecil, angka)',
+                  prefixIcon: LucideIcons.lock,
+                  obscureText: true,
+                ),
+                const SizedBox(height: 16),
+                PrimaryButton(
+                  label: 'Simpan Kata Sandi Baru',
+                  icon: LucideIcons.check,
+                  isLoading: busy,
+                  onPressed: () async {
+                    setSheetState(() => busy = true);
+                    try {
+                      await ref.read(apiClientProvider).dio.post<Map<String, dynamic>>(
+                        ApiPaths.resetPassword,
+                        data: {
+                          'resetToken': tokenCtrl.text.trim(),
+                          'newPassword': newPassCtrl.text,
+                        },
+                      );
+                      if (ctx.mounted) {
+                        Navigator.of(ctx).pop();
+                      }
+                      if (mounted) {
+                        AppToast.show(
+                          context,
+                          message: 'Kata sandi berhasil diatur ulang. Silakan masuk.',
+                          variant: ToastVariant.success,
+                        );
+                      }
+                    } on DioException catch (e) {
+                      if (ctx.mounted) {
+                        setSheetState(() => busy = false);
+                        AppToast.show(ctx,
+                            message: AppFailure.fromDioError(e).message,
+                            variant: ToastVariant.error);
+                      }
+                    }
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _showServerConfigSheet() async {
     final currentUrl = ref.read(apiBaseUrlProvider);
     final urlCtrl = TextEditingController(text: currentUrl);
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (ctx) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
@@ -130,8 +285,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (saved == true && mounted) {
       final cleaned = urlCtrl.text.trim().replaceAll(RegExp(r'/+$'), '');
       if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
-        ref.read(apiBaseUrlProvider.notifier).state = cleaned;
-        AppToast.show(context, message: 'Server API diatur ke $cleaned', variant: ToastVariant.success);
+        await ref.read(authControllerProvider.notifier).updateApiBaseUrl(cleaned);
+        if (!mounted) return;
+        AppToast.show(
+          context,
+          message: 'Server API disimpan permanen ke $cleaned',
+          variant: ToastVariant.success,
+        );
       } else {
         AppToast.show(
           context,
@@ -211,7 +371,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     return null;
                   },
                 ),
-                const SizedBox(height: 24),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: _showForgotPasswordSheet,
+                    child: const Text('Lupa Kata Sandi?'),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 PrimaryButton(
                   label: 'Masuk',
                   icon: LucideIcons.logIn,
@@ -219,15 +386,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   onPressed: _submit,
                 ),
                 const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text('Belum punya akun?', style: Theme.of(context).textTheme.bodyMedium),
-                    TextButton(
-                      onPressed: () => context.go('/register'),
-                      child: const Text('Daftar Sekarang'),
-                    ),
-                  ],
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: scheme.primary.withValues(alpha: 0.18)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(LucideIcons.shieldCheck, size: 18, color: scheme.primary),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Pendaftaran mandiri ditutup. Akun Guru dan Siswa dibuat serta dikelola oleh Admin Sekolah Anda melalui Portal Web Admin.',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.4),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Center(

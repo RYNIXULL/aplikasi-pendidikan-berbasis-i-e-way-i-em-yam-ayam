@@ -5,11 +5,14 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/app_failure.dart';
+import '../../../core/storage/offline_cache_db.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_buttons.dart';
 import '../../../core/widgets/app_cards.dart';
 import '../../../core/widgets/app_states.dart';
+import '../../../core/widgets/app_toast.dart';
 import '../../../shared/providers/app_providers.dart';
+import '../learning_materials/student_learning_screen.dart';
 
 final studentDashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   try {
@@ -25,6 +28,73 @@ final studentDashboardProvider = FutureProvider.autoDispose<Map<String, dynamic>
 
 class StudentDashboardScreen extends ConsumerWidget {
   const StudentDashboardScreen({super.key});
+
+  Future<void> _openMaterialDirect(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> material,
+  ) async {
+    final materialId = material['id']?.toString() ?? '';
+    final classroomId = material['classroomId']?.toString() ?? '';
+    final content = (material['content'] as Map<String, dynamic>?) ?? {};
+    final contentType = (content['contentType'] ?? 'SUMMARY').toString();
+
+    if (materialId.isEmpty) {
+      context.go('/student/learning');
+      return;
+    }
+
+    if (contentType == 'GAME') {
+      context.push('/student/game/$materialId');
+      return;
+    }
+
+    if (classroomId.isEmpty) {
+      context.go('/student/learning');
+      return;
+    }
+
+    Map<String, dynamic>? payload;
+    try {
+      final res = await ref
+          .read(apiClientProvider)
+          .dio
+          .get<Map<String, dynamic>>('${ApiPaths.classrooms}/$classroomId/materials/$materialId');
+      final full = (res.data?['data'] as Map<String, dynamic>?) ?? {};
+      final ver = (full['publishedVersion'] as Map<String, dynamic>?) ?? {};
+      payload = (ver['payload'] as Map<String, dynamic>?) ?? {};
+      await ref.read(offlineCacheProvider).upsertMaterial(
+            CachedMaterialRecord(
+              materialId: materialId,
+              classroomId: classroomId,
+              title: (material['title'] ?? '').toString(),
+              contentType: contentType,
+              payloadJson: payload,
+              cachedAt: DateTime.now(),
+            ),
+          );
+    } catch (_) {
+      final cached = await ref.read(offlineCacheProvider).getMaterial(materialId);
+      payload = cached?.payloadJson;
+    }
+
+    if (!context.mounted) return;
+    if (payload == null) {
+      AppToast.show(context, message: 'Gagal membuka materi.', variant: ToastVariant.error);
+      return;
+    }
+
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MaterialReaderScreen(
+          materialId: materialId,
+          title: (material['title'] ?? '').toString(),
+          contentType: contentType,
+          payload: payload!,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -112,7 +182,7 @@ class StudentDashboardScreen extends ConsumerWidget {
                       statusLabel: (cls['name'] ?? 'Kelas').toString(),
                       statusColor: AppColors.secondary,
                       subject: cls['subject']?.toString(),
-                      onTap: () => context.go('/student/learning'),
+                      onTap: () => _openMaterialDirect(context, ref, m),
                     );
                   }),
                 const SizedBox(height: 16),

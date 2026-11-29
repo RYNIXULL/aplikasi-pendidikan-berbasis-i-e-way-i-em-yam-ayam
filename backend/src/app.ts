@@ -18,6 +18,9 @@ import { classroomsRouter } from './modules/classrooms/classrooms.routes';
 import { assessmentsRouter } from './modules/assessments/assessments.routes';
 import { gamesRouter } from './modules/games/games.routes';
 import { analyticsRouter } from './modules/analytics/analytics.routes';
+import { schoolsRouter } from './modules/schools/schools.routes';
+import { adminRouter } from './modules/admin/admin.routes';
+import { schoolAdminRouter } from './modules/school-admin/schoolAdmin.routes';
 
 export function createApp() {
   const app = express();
@@ -75,6 +78,9 @@ export function createApp() {
   });
 
   app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1/schools', schoolsRouter);
+  app.use('/api/v1/admin', adminRouter);
+  app.use('/api/v1/school', schoolAdminRouter);
   app.use('/api/v1/users', usersRouter);
   app.use('/api/v1/documents', documentsRouter);
   app.use('/api/v1/ai', aiRouter);

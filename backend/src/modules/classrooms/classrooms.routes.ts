@@ -94,9 +94,13 @@ classroomsRouter.post(
   validateBody(createClassroomSchema),
   async (req, res, next) => {
     try {
-      const joinCode = await createUniqueJoinCode();
+      const [joinCode, teacher] = await Promise.all([
+        createUniqueJoinCode(),
+        prisma.user.findUnique({ where: { id: req.auth!.userId }, select: { schoolId: true } }),
+      ]);
       const classroom = await prisma.classroom.create({
         data: {
+          schoolId: teacher?.schoolId ?? null,
           teacherId: req.auth!.userId,
           name: req.body.name,
           subject: req.body.subject,
@@ -135,6 +139,18 @@ classroomsRouter.post(
       });
       if (!classroom) {
         throw new AppError(404, 'CLASSROOM_CODE_INVALID', 'Classroom code is invalid or closed.');
+      }
+
+      const student = await prisma.user.findUnique({
+        where: { id: req.auth!.userId },
+        select: { schoolId: true },
+      });
+      if (classroom.schoolId && student?.schoolId && classroom.schoolId !== student.schoolId) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'Kode kelas ini berasal dari sekolah yang berbeda.',
+        );
       }
 
       const existing = await prisma.classroomMember.findUnique({

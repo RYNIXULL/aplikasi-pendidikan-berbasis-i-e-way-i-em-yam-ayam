@@ -37,6 +37,8 @@ class S3ObjectStorageService implements ObjectStorageService {
       endpoint: env.S3_ENDPOINT,
       region: env.S3_REGION,
       forcePathStyle: env.S3_FORCE_PATH_STYLE,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       credentials,
     });
 
@@ -44,6 +46,8 @@ class S3ObjectStorageService implements ObjectStorageService {
       endpoint: env.S3_PUBLIC_ENDPOINT,
       region: env.S3_REGION,
       forcePathStyle: env.S3_FORCE_PATH_STYLE,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       credentials,
     });
   }

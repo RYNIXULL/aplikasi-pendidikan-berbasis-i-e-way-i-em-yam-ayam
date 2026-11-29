@@ -45,7 +45,7 @@ analyticsRouter.get('/teacher/dashboard', requireAuth, requireRole(UserRole.TEAC
       }),
       prisma.document.findMany({
         where: { teacherId, deletedAt: null },
-        select: { id: true, title: true, subject: true, status: true, createdAt: true },
+        select: { id: true, title: true, subject: true, fileFormat: true, status: true, createdAt: true },
         orderBy: { createdAt: 'desc' },
         take: 5,
       }),

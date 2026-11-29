@@ -4,6 +4,13 @@ import { UserRole } from '@prisma/client';
 import { AppError } from '../errors';
 import { verifyAccessToken } from '../security/crypto';
 
+const PASSWORD_CHANGE_ALLOWLIST = [
+  '/api/v1/auth/me',
+  '/api/v1/auth/logout',
+  '/api/v1/auth/logout-all',
+  '/api/v1/users/me/password',
+];
+
 export function requireAuth(req: Request, _res: Response, next: NextFunction): void {
   const header = req.header('authorization');
   if (!header || !header.startsWith('Bearer ')) {
@@ -17,11 +24,28 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
 
   try {
     const payload = verifyAccessToken(token);
+    const mustChangePassword = Boolean(payload.mcp);
     req.auth = {
       userId: payload.sub,
       role: payload.role,
       jti: payload.jti,
+      mustChangePassword,
     };
+
+    if (mustChangePassword) {
+      const cleanPath = (req.originalUrl || `${req.baseUrl}${req.path}`).split('?')[0];
+      const allowed = PASSWORD_CHANGE_ALLOWLIST.some((p) => cleanPath === p);
+      if (!allowed) {
+        return next(
+          new AppError(
+            403,
+            'PASSWORD_CHANGE_REQUIRED',
+            'Anda wajib mengganti kata sandi sementara menjadi kata sandi pribadi sebelum mengakses fitur aplikasi.',
+          ),
+        );
+      }
+    }
+
     return next();
   } catch (err) {
     if (err instanceof jwt.TokenExpiredError) {

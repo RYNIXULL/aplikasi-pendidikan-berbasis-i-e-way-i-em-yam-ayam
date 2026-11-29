@@ -40,10 +40,12 @@ pnpm-debug.log*
 node_modules/
 dist/
 build/
+.next/
 coverage/
 .turbo/
 .cache/
 .vite/
+*.tsbuildinfo
 
 # Python
 __pycache__/

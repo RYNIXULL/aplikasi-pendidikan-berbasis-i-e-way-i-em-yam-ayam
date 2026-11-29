@@ -115,9 +115,39 @@ class TeacherAnalyticsScreen extends ConsumerWidget {
                         child: BarChart(
                           BarChartData(
                             borderData: FlBorderData(show: false),
-                            gridData: const FlGridData(show: false),
+                            gridData: FlGridData(
+                              show: true,
+                              drawVerticalLine: false,
+                              horizontalInterval: 1,
+                              getDrawingHorizontalLine: (_) => FlLine(
+                                color: Theme.of(context).dividerColor.withValues(alpha: 0.35),
+                                strokeWidth: 1,
+                                dashArray: const [4, 4],
+                              ),
+                            ),
+                            barTouchData: BarTouchData(
+                              touchTooltipData: BarTouchTooltipData(
+                                getTooltipItem: (group, _, rod, __) => BarTooltipItem(
+                                  '${labels[group.x]}: ${rod.toY.toInt()} pengerjaan',
+                                  const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ),
                             titlesData: FlTitlesData(
-                              leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              leftTitles: AxisTitles(
+                                sideTitles: SideTitles(
+                                  showTitles: true,
+                                  interval: 1,
+                                  reservedSize: 28,
+                                  getTitlesWidget: (v, _) => v == v.roundToDouble()
+                                      ? Text('${v.toInt()}', style: const TextStyle(fontSize: 11))
+                                      : const SizedBox.shrink(),
+                                ),
+                              ),
                               rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                               topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                               bottomTitles: AxisTitles(

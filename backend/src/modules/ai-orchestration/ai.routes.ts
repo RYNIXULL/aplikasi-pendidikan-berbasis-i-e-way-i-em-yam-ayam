@@ -17,6 +17,54 @@ import { buildPagination, sendSuccess } from '../../common/response';
 import { enqueueAiGenerationJob } from './queues';
 import { enforceTeacherAiQuota, getTeacherAiQuotaStatus } from './quota.service';
 
+const CONTENT_COUNT_KEY: Record<ContentType, string> = {
+  SUMMARY: 'sectionCount',
+  QUIZ: 'questionCount',
+  PRESENTATION: 'slideCount',
+  FLASHCARDS: 'cardCount',
+  MIND_MAP: 'branchCount',
+  WORKSHEET: 'activityCount',
+  GAME: 'itemCount',
+};
+
+function normalizeGenerationConfig(
+  contentType: ContentType,
+  rawConfig: Record<string, unknown>,
+): Record<string, unknown> {
+  const normalized: Record<string, unknown> = { ...rawConfig };
+  const semanticKey = CONTENT_COUNT_KEY[contentType];
+  const candidateKeys = [
+    semanticKey,
+    'itemCount',
+    'slideCount',
+    'questionCount',
+    'cardCount',
+    'activityCount',
+    'sectionCount',
+    'branchCount',
+  ];
+  let resolvedCount: number | undefined;
+  for (const key of candidateKeys) {
+    const val = normalized[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      resolvedCount = Math.trunc(val);
+      break;
+    }
+    if (typeof val === 'string' && /^\d+$/.test(val.trim())) {
+      const parsed = Number.parseInt(val.trim(), 10);
+      if (parsed > 0) {
+        resolvedCount = parsed;
+        break;
+      }
+    }
+  }
+  if (resolvedCount !== undefined) {
+    normalized.itemCount = resolvedCount;
+    normalized[semanticKey] = resolvedCount;
+  }
+  return normalized;
+}
+
 const generateRequestSchema = z
   .object({
     documentId: z.string().uuid(),
@@ -76,6 +124,11 @@ aiRouter.post('/generate', aiRateLimiter, validateBody(generateRequestSchema), a
 
     await enforceTeacherAiQuota(teacherId);
 
+    const normalizedConfig = normalizeGenerationConfig(
+      req.body.contentType,
+      req.body.config as Record<string, unknown>,
+    );
+
     const job = await prisma.generationJob.create({
       data: {
         teacherId,
@@ -83,7 +136,7 @@ aiRouter.post('/generate', aiRateLimiter, validateBody(generateRequestSchema), a
         contentType: req.body.contentType,
         gameType: req.body.gameType ?? null,
         idempotencyKey,
-        requestConfig: req.body.config as Prisma.InputJsonValue,
+        requestConfig: normalizedConfig as Prisma.InputJsonValue,
         status: JobStatus.QUEUED,
         progress: 0,
       },

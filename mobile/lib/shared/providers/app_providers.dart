@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,23 +61,64 @@ class AuthController extends StateNotifier<AuthState> {
 
   final Ref _ref;
 
+  Future<void> updateApiBaseUrl(String url) async {
+    final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
+    await _ref.read(tokenStorageProvider).saveApiBaseUrl(cleaned);
+    _ref.read(apiBaseUrlProvider.notifier).state = cleaned;
+  }
+
   Future<void> restoreSession() async {
     state = state.copyWith(status: AuthStatus.loading, errorMessage: null);
     final storage = _ref.read(tokenStorageProvider);
+
+    // 1. Restore persisted custom Server API URL before any network call
+    final savedUrl = await storage.readApiBaseUrl();
+    if (savedUrl != null &&
+        (savedUrl.startsWith('http://') || savedUrl.startsWith('https://'))) {
+      _ref.read(apiBaseUrlProvider.notifier).state = savedUrl;
+    }
+
     final token = await storage.readAccessToken();
     if (token == null || token.isEmpty) {
       state = const AuthState(status: AuthStatus.unauthenticated);
       return;
     }
 
+    // 2. Immediately restore cached user for instant app resume without Onboarding flash
+    UserModel? cachedUser;
+    final cachedRaw = await storage.readCachedUserJson();
+    if (cachedRaw != null && cachedRaw.isNotEmpty) {
+      try {
+        final map = jsonDecode(cachedRaw) as Map<String, dynamic>;
+        cachedUser = UserModel.fromJson(map);
+        state = AuthState(status: AuthStatus.authenticated, user: cachedUser);
+      } catch (_) {
+        cachedUser = null;
+      }
+    }
+
+    // 3. Revalidate session with server; clear tokens ONLY on explicit 401/403
     try {
       final api = _ref.read(apiClientProvider).dio;
       final res = await api.get<Map<String, dynamic>>(ApiPaths.me);
       final data = res.data?['data'] as Map<String, dynamic>;
+      await storage.saveCachedUserJson(jsonEncode(data));
       state = AuthState(status: AuthStatus.authenticated, user: UserModel.fromJson(data));
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 401 || code == 403) {
+        await storage.clearTokens();
+        state = const AuthState(status: AuthStatus.unauthenticated);
+        return;
+      }
+      // Network/IP temporarily unreachable: keep restored cached session if available
+      if (cachedUser == null) {
+        state = const AuthState(status: AuthStatus.unauthenticated);
+      }
     } catch (_) {
-      await storage.clearTokens();
-      state = const AuthState(status: AuthStatus.unauthenticated);
+      if (cachedUser == null) {
+        state = const AuthState(status: AuthStatus.unauthenticated);
+      }
     }
   }
 
@@ -90,11 +132,14 @@ class AuthController extends StateNotifier<AuthState> {
       );
       final data = res.data?['data'] as Map<String, dynamic>;
       final tokens = data['tokens'] as Map<String, dynamic>;
-      await _ref.read(tokenStorageProvider).saveTokens(
-            accessToken: tokens['accessToken'].toString(),
-            refreshToken: tokens['refreshToken'].toString(),
-          );
-      final user = UserModel.fromJson(data['user'] as Map<String, dynamic>);
+      final userMap = data['user'] as Map<String, dynamic>;
+      final storage = _ref.read(tokenStorageProvider);
+      await storage.saveTokens(
+        accessToken: tokens['accessToken'].toString(),
+        refreshToken: tokens['refreshToken'].toString(),
+      );
+      await storage.saveCachedUserJson(jsonEncode(userMap));
+      final user = UserModel.fromJson(userMap);
       state = AuthState(status: AuthStatus.authenticated, user: user);
     } on DioException catch (e) {
       final failure = AppFailure.fromDioError(e);
@@ -131,11 +176,14 @@ class AuthController extends StateNotifier<AuthState> {
       );
       final data = res.data?['data'] as Map<String, dynamic>;
       final tokens = data['tokens'] as Map<String, dynamic>;
-      await _ref.read(tokenStorageProvider).saveTokens(
-            accessToken: tokens['accessToken'].toString(),
-            refreshToken: tokens['refreshToken'].toString(),
-          );
-      final user = UserModel.fromJson(data['user'] as Map<String, dynamic>);
+      final userMap = data['user'] as Map<String, dynamic>;
+      final storage = _ref.read(tokenStorageProvider);
+      await storage.saveTokens(
+        accessToken: tokens['accessToken'].toString(),
+        refreshToken: tokens['refreshToken'].toString(),
+      );
+      await storage.saveCachedUserJson(jsonEncode(userMap));
+      final user = UserModel.fromJson(userMap);
       state = AuthState(status: AuthStatus.authenticated, user: user);
     } on DioException catch (e) {
       final failure = AppFailure.fromDioError(e);
@@ -159,6 +207,54 @@ class AuthController extends StateNotifier<AuthState> {
     } finally {
       await storage.clearTokens();
       state = const AuthState(status: AuthStatus.unauthenticated);
+    }
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    try {
+      final api = _ref.read(apiClientProvider).dio;
+      final res = await api.patch<Map<String, dynamic>>(
+        ApiPaths.password,
+        data: {
+          'currentPassword': currentPassword,
+          'newPassword': newPassword,
+          'deviceName': 'EduForge Android Mobile',
+        },
+      );
+      final data = res.data?['data'] as Map<String, dynamic>?;
+      final tokens = data?['tokens'] as Map<String, dynamic>?;
+      final storage = _ref.read(tokenStorageProvider);
+      if (tokens != null &&
+          tokens['accessToken'] != null &&
+          tokens['refreshToken'] != null) {
+        await storage.saveTokens(
+          accessToken: tokens['accessToken'].toString(),
+          refreshToken: tokens['refreshToken'].toString(),
+        );
+      }
+
+      if (state.user != null) {
+        final updated = state.user!.copyWith(mustChangePassword: false);
+        state = state.copyWith(user: updated);
+      }
+      await refreshCurrentUser();
+    } on DioException catch (e) {
+      throw AppFailure.fromDioError(e);
+    }
+  }
+
+  Future<void> refreshCurrentUser() async {
+    try {
+      final api = _ref.read(apiClientProvider).dio;
+      final res = await api.get<Map<String, dynamic>>(ApiPaths.me);
+      final data = res.data?['data'] as Map<String, dynamic>;
+      await _ref.read(tokenStorageProvider).saveCachedUserJson(jsonEncode(data));
+      state = AuthState(status: AuthStatus.authenticated, user: UserModel.fromJson(data));
+    } catch (_) {
+      // Preserve current user state if background refresh fails
     }
   }
 

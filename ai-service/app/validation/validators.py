@@ -1,5 +1,110 @@
 import re
-from app.schemas.contracts import GamePayload, QuizPayload, SourceReference, ValidationReport
+from typing import Any
+from pydantic import BaseModel
+from app.schemas.contracts import (
+    FlashcardsPayload,
+    GamePayload,
+    MindMapPayload,
+    PresentationPayload,
+    QuizPayload,
+    SourceReference,
+    SummaryPayload,
+    ValidationReport,
+    WorksheetPayload,
+)
+
+_COUNT_RULES: dict[str, tuple[tuple[str, ...], int, int]] = {
+    "presentation": (("slideCount", "slide_count", "itemCount", "item_count", "questionCount", "question_count"), 2, 30),
+    "quiz": (("questionCount", "question_count", "itemCount", "item_count"), 1, 30),
+    "flashcards": (("cardCount", "card_count", "itemCount", "item_count", "questionCount", "question_count"), 1, 40),
+    "worksheet": (("activityCount", "activity_count", "itemCount", "item_count", "questionCount", "question_count"), 1, 25),
+    "game": (("itemCount", "item_count", "questionCount", "question_count"), 1, 30),
+    "summary": (("sectionCount", "section_count", "itemCount", "item_count", "questionCount", "question_count"), 1, 20),
+    "mind-map": (("branchCount", "branch_count", "itemCount", "item_count", "questionCount", "question_count"), 1, 20),
+}
+
+
+def resolve_requested_count(content_kind: str, config: dict[str, Any] | None) -> int | None:
+    """Resolve and clamp the requested item/slide/question count from config across legacy & semantic keys."""
+    if not config or content_kind not in _COUNT_RULES:
+        return None
+    keys, min_val, max_val = _COUNT_RULES[content_kind]
+    for key in keys:
+        raw = config.get(key)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            parsed = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if parsed > 0:
+            return max(min_val, min(max_val, parsed))
+    return None
+
+
+def validate_requested_item_count(
+    parsed: BaseModel,
+    content_kind: str,
+    requested_count: int | None,
+) -> None:
+    """Enforce exact item count matching the teacher's request so under/over-generation triggers retry."""
+    if requested_count is None:
+        return
+
+    if isinstance(parsed, PresentationPayload):
+        actual = len(parsed.slides)
+        if actual != requested_count:
+            raise ValueError(
+                f"Requested exactly {requested_count} slides, but received {actual}. "
+                f"Generate exactly {requested_count} slides numbered 1..{requested_count}."
+            )
+        expected_nums = list(range(1, requested_count + 1))
+        actual_nums = [s.slide_number for s in parsed.slides]
+        if actual_nums != expected_nums:
+            raise ValueError(
+                f"Slide numbers must be sequential 1..{requested_count}, but received {actual_nums}."
+            )
+    elif isinstance(parsed, QuizPayload):
+        actual = len(parsed.questions)
+        if actual != requested_count:
+            raise ValueError(
+                f"Requested exactly {requested_count} distinct questions, but received {actual}."
+            )
+    elif isinstance(parsed, FlashcardsPayload):
+        actual = len(parsed.cards)
+        if actual != requested_count:
+            raise ValueError(
+                f"Requested exactly {requested_count} flashcards, but received {actual}."
+            )
+    elif isinstance(parsed, WorksheetPayload):
+        actual = len(parsed.activities)
+        if actual != requested_count:
+            raise ValueError(
+                f"Requested exactly {requested_count} worksheet activities, but received {actual}."
+            )
+    elif isinstance(parsed, SummaryPayload):
+        actual = len(parsed.detailed_summary)
+        if actual != requested_count:
+            raise ValueError(
+                f"Requested exactly {requested_count} detailed_summary sections, but received {actual}."
+            )
+    elif isinstance(parsed, MindMapPayload):
+        actual = len(parsed.root.children)
+        if actual != requested_count:
+            raise ValueError(
+                f"Requested exactly {requested_count} primary mind-map branches in root.children, but received {actual}."
+            )
+    elif isinstance(parsed, GamePayload):
+        if parsed.game_type == "crossword":
+            actual = len(parsed.entries or [])
+            field_name = "entries"
+        else:
+            actual = len(parsed.items)
+            field_name = "items"
+        if actual != requested_count:
+            raise ValueError(
+                f"Requested exactly {requested_count} game {field_name} for {parsed.game_type}, but received {actual}."
+            )
 
 
 def validate_page_references(

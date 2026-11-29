@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../features/authentication/force_change_password_screen.dart';
 import '../../features/authentication/login_screen.dart';
 import '../../features/authentication/register_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
@@ -16,6 +17,7 @@ import '../../features/teacher/ai_generator/teacher_ai_generator_screen.dart';
 import '../../features/teacher/analytics/teacher_analytics_screen.dart';
 import '../../features/teacher/assessments/teacher_assessments_screen.dart';
 import '../../features/teacher/classrooms/teacher_classrooms_screen.dart';
+import '../../features/teacher/content_editor/content_result_viewer_screen.dart';
 import '../../features/teacher/content_editor/teacher_content_editor_screen.dart';
 import '../../features/teacher/dashboard/teacher_dashboard_screen.dart';
 import '../../features/teacher/documents/teacher_documents_screen.dart';
@@ -65,10 +67,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       }
 
       final role = authState.user!.role;
+      final mustChangePassword = authState.user!.mustChangePassword;
       final defaultHome =
           role == UserRole.teacher ? '/teacher/dashboard' : '/student/home';
 
-      if (isPublic) return defaultHome;
+      if (mustChangePassword) {
+        return path == '/force-change-password' ? null : '/force-change-password';
+      }
+
+      if (path == '/force-change-password' || isPublic) return defaultHome;
 
       // Cross-role route protection on client (authoritative RBAC remains on backend)
       if (role == UserRole.teacher && path.startsWith('/student')) {
@@ -84,6 +91,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/onboarding', builder: (_, __) => const OnboardingScreen()),
       GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
       GoRoute(path: '/register', builder: (_, __) => const RegisterScreen()),
+      GoRoute(
+        path: '/force-change-password',
+        builder: (_, __) => const ForceChangePasswordScreen(),
+      ),
 
       // Teacher Shell (6 destinations)
       ShellRoute(
@@ -114,6 +125,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/teacher/content/:id',
         builder: (_, state) =>
             TeacherContentEditorScreen(contentId: state.pathParameters['id'] ?? ''),
+      ),
+      GoRoute(
+        path: '/teacher/content/:id/view',
+        builder: (_, state) => ContentResultViewerScreen(
+          contentId: state.pathParameters['id'] ?? '',
+          initialContent: state.extra is Map<String, dynamic>
+              ? state.extra as Map<String, dynamic>
+              : null,
+        ),
       ),
       GoRoute(
         path: '/teacher/analytics/:classroomId',

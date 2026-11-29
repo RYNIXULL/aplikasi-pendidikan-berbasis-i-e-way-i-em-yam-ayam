@@ -26,6 +26,7 @@ class _StudentClassroomsScreenState extends ConsumerState<StudentClassroomsScree
     final codeCtrl = TextEditingController();
     final join = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (ctx) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),

@@ -1,9 +1,11 @@
-enum UserRole { teacher, student, admin }
+enum UserRole { teacher, student, schoolAdmin, admin }
 
 UserRole parseUserRole(String? raw) {
   switch ((raw ?? '').toUpperCase()) {
     case 'TEACHER':
       return UserRole.teacher;
+    case 'SCHOOL_ADMIN':
+      return UserRole.schoolAdmin;
     case 'ADMIN':
       return UserRole.admin;
     default:
@@ -22,6 +24,7 @@ class UserModel {
     this.subjectSpecialty,
     this.gradeLevel,
     this.preferredLocale = 'id',
+    this.mustChangePassword = false,
   });
 
   final String id;
@@ -33,19 +36,23 @@ class UserModel {
   final String? subjectSpecialty;
   final String? gradeLevel;
   final String preferredLocale;
+  final bool mustChangePassword;
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
     final profile = json['profile'] as Map<String, dynamic>?;
+    final school = json['school'] as Map<String, dynamic>?;
     return UserModel(
       id: (json['id'] ?? '').toString(),
       email: (json['email'] ?? '').toString(),
       role: parseUserRole(json['role']?.toString()),
       fullName: (json['fullName'] ?? profile?['fullName'] ?? 'Pengguna').toString(),
       displayName: (json['displayName'] ?? profile?['displayName'])?.toString(),
-      institutionName: (json['institutionName'] ?? profile?['institutionName'])?.toString(),
+      institutionName:
+          (json['institutionName'] ?? profile?['institutionName'] ?? school?['name'])?.toString(),
       subjectSpecialty: (json['subjectSpecialty'] ?? profile?['subjectSpecialty'])?.toString(),
       gradeLevel: (json['gradeLevel'] ?? profile?['gradeLevel'])?.toString(),
       preferredLocale: (json['preferredLocale'] ?? profile?['preferredLocale'] ?? 'id').toString(),
+      mustChangePassword: json['mustChangePassword'] == true,
     );
   }
 
@@ -56,6 +63,7 @@ class UserModel {
     String? subjectSpecialty,
     String? gradeLevel,
     String? preferredLocale,
+    bool? mustChangePassword,
   }) {
     return UserModel(
       id: id,
@@ -67,6 +75,7 @@ class UserModel {
       subjectSpecialty: subjectSpecialty ?? this.subjectSpecialty,
       gradeLevel: gradeLevel ?? this.gradeLevel,
       preferredLocale: preferredLocale ?? this.preferredLocale,
+      mustChangePassword: mustChangePassword ?? this.mustChangePassword,
     );
   }
 }
