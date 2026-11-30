@@ -7,6 +7,15 @@ export const metadata: Metadata = {
   title: 'Syarat Layanan & Perjanjian Pemrosesan Data (DPA)',
   description:
     'Ketentuan penggunaan platform EduForge AI dan Perjanjian Pemrosesan Data (Data Processing Agreement) antara Sekolah dan EduForge AI sesuai UU PDP.',
+  alternates: {
+    canonical: '/ketentuan',
+  },
+  openGraph: {
+    title: 'Syarat Layanan & DPA | EduForge AI',
+    description:
+      'Ketentuan penggunaan platform EduForge AI dan Perjanjian Pemrosesan Data (Data Processing Agreement).',
+    url: '/ketentuan',
+  },
 };
 
 export default function TermsAndDpaPage() {

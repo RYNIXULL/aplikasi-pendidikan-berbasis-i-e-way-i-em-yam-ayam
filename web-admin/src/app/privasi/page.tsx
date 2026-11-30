@@ -15,6 +15,15 @@ export const metadata: Metadata = {
   title: 'Kebijakan Privasi & Kepatuhan UU PDP',
   description:
     'Komitmen pelindungan data pribadi pengguna, data anak/siswa, pemisahan Pengendali dan Prosesor Data, serta keamanan sandi di EduForge AI sesuai UU No. 27 Tahun 2022 (UU PDP).',
+  alternates: {
+    canonical: '/privasi',
+  },
+  openGraph: {
+    title: 'Kebijakan Privasi & Kepatuhan UU PDP | EduForge AI',
+    description:
+      'Komitmen pelindungan data pribadi pengguna dan kepatuhan UU No. 27 Tahun 2022 (UU PDP) di platform EduForge AI.',
+    url: '/privasi',
+  },
 };
 
 const sections = [

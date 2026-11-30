@@ -7,6 +7,15 @@ export const metadata: Metadata = {
   title: 'Daftarkan Sekolah Anda',
   description:
     'Ajukan pendaftaran sekolah untuk bergabung ke ekosistem EduForge AI dan dapatkan akses Super Admin Sekolah guna mengelola akun guru dan siswa secara mandiri.',
+  alternates: {
+    canonical: '/daftar-sekolah',
+  },
+  openGraph: {
+    title: 'Daftarkan Sekolah Anda | EduForge AI',
+    description:
+      'Ajukan pendaftaran sekolah Anda untuk mendapatkan akses Super Admin Sekolah dan mulai implementasikan pembelajaran berbasis AI.',
+    url: '/daftar-sekolah',
+  },
 };
 
 export default function RegisterSchoolPage() {

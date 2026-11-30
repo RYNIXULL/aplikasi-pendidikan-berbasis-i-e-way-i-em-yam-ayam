@@ -17,7 +17,7 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3001';
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://eduforgeai.web.id';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -26,15 +26,26 @@ export const metadata: Metadata = {
     template: '%s | EduForge AI',
   },
   description:
-    'Platform pembelajaran berbasis AI untuk sekolah modern. Ubah modul ajar PDF/DOCX/PPTX menjadi rangkuman, slide presentasi, kuis, flashcards, mind map, dan game edukatif secara otomatis dengan kontrol akun terpusat per sekolah.',
+    'Platform pembelajaran dan LMS cerdas berbasis AI untuk sekolah Indonesia. Otomatisasi konversi modul ajar PDF/DOCX/PPTX menjadi rangkuman, kuis adaptif, flashcard, slide presentasi, mind map, dan game edukatif dengan proteksi data UU PDP serta isolasi multi-tenant.',
   keywords: [
     'EduForge AI',
     'aplikasi pendidikan AI',
     'LMS sekolah Indonesia',
-    'generator kuis AI guru',
-    'generator slide PPTX pembelajaran',
-    'platform multi sekolah',
+    'AI generator kuis guru',
+    'generator materi modul ajar',
+    'generator slide presentasi PPTX pembelajaran',
+    'platform multi tenant sekolah',
+    'game edukatif native siswa',
+    'software pembelajaran digital kurikulum merdeka',
+    'edutech Indonesia',
   ],
+  authors: [{ name: 'Tim EduForge AI', url: siteUrl }],
+  creator: 'EduForge AI',
+  publisher: 'EduForge AI',
+  category: 'Education',
+  alternates: {
+    canonical: '/',
+  },
   openGraph: {
     type: 'website',
     locale: 'id_ID',
@@ -42,7 +53,7 @@ export const metadata: Metadata = {
     siteName: 'EduForge AI',
     title: 'EduForge AI — Platform Pembelajaran AI Multi-Sekolah',
     description:
-      'Daftarkan sekolah Anda dan kelola akun guru, siswa, materi AI, evaluasi, serta progres belajar dalam satu ekosistem aman.',
+      'Solusi ekosistem pembelajaran modern berbasis AI untuk sekolah. Daftarkan lembaga Anda, kelola akun guru dan siswa secara aman, dan nikmati generator materi otomatis.',
     images: [
       {
         url: '/screenshots/teacher-dashboard.webp',
@@ -52,9 +63,24 @@ export const metadata: Metadata = {
       },
     ],
   },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'EduForge AI — Platform Pembelajaran AI Multi-Sekolah',
+    description:
+      'Ubah modul ajar PDF/DOCX/PPTX menjadi kuis, slide, rangkuman, dan game interaktif secara otomatis dengan AI.',
+    images: ['/screenshots/teacher-dashboard.webp'],
+    creator: '@eduforgeai',
+  },
   robots: {
     index: true,
     follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
   },
 };
 

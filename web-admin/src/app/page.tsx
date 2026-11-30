@@ -26,12 +26,42 @@ export default function LandingPage() {
 
   const jsonLd = {
     '@context': 'https://schema.org',
-    '@type': 'SoftwareApplication',
-    name: 'EduForge AI',
-    applicationCategory: 'EducationalApplication',
-    operatingSystem: 'Android, Web',
-    description:
-      'Platform pembelajaran berbasis AI multi-sekolah untuk mengubah dokumen ajar menjadi rangkuman, slide presentasi, kuis, flashcards, mind map, worksheet, dan game edukatif.',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        '@id': 'https://eduforgeai.web.id/#website',
+        url: 'https://eduforgeai.web.id',
+        name: 'EduForge AI',
+        description:
+          'Platform pembelajaran dan LMS berbasis AI untuk sekolah modern di Indonesia.',
+        inLanguage: 'id-ID',
+      },
+      {
+        '@type': 'Organization',
+        '@id': 'https://eduforgeai.web.id/#organization',
+        name: 'EduForge AI',
+        url: 'https://eduforgeai.web.id',
+        logo: {
+          '@type': 'ImageObject',
+          url: 'https://eduforgeai.web.id/screenshots/teacher-dashboard.webp',
+        },
+      },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': 'https://eduforgeai.web.id/#software',
+        name: 'EduForge AI',
+        applicationCategory: 'EducationalApplication',
+        operatingSystem: 'Android, Web',
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'IDR',
+        },
+        description:
+          'Platform pembelajaran berbasis AI multi-sekolah untuk mengubah dokumen ajar menjadi rangkuman, slide presentasi, kuis, flashcards, mind map, worksheet, dan game edukatif.',
+        screenshot: 'https://eduforgeai.web.id/screenshots/teacher-dashboard.webp',
+      },
+    ],
   };
 
   const features = [
