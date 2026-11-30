@@ -51,24 +51,32 @@ export const metadata: Metadata = {
     locale: 'id_ID',
     url: siteUrl,
     siteName: 'EduForge AI',
-    title: 'EduForge AI — Platform Pembelajaran AI Multi-Sekolah',
+    title: 'EduForge AI — Platform Pembelajaran AI Multi-Sekolah & Portal Admin',
     description:
       'Solusi ekosistem pembelajaran modern berbasis AI untuk sekolah. Daftarkan lembaga Anda, kelola akun guru dan siswa secara aman, dan nikmati generator materi otomatis.',
     images: [
       {
+        url: '/og-image.png',
+        width: 1200,
+        height: 630,
+        type: 'image/png',
+        alt: 'EduForge AI — Ekosistem Pendidikan Berbasis AI Multi-Sekolah',
+      },
+      {
         url: '/screenshots/teacher-dashboard.webp',
         width: 720,
         height: 1600,
+        type: 'image/webp',
         alt: 'Tampilan Dashboard Guru EduForge AI',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'EduForge AI — Platform Pembelajaran AI Multi-Sekolah',
+    title: 'EduForge AI — Platform Pembelajaran AI Multi-Sekolah & Portal Admin',
     description:
       'Ubah modul ajar PDF/DOCX/PPTX menjadi kuis, slide, rangkuman, dan game interaktif secara otomatis dengan AI.',
-    images: ['/screenshots/teacher-dashboard.webp'],
+    images: ['/og-image.png'],
     creator: '@eduforgeai',
   },
   robots: {

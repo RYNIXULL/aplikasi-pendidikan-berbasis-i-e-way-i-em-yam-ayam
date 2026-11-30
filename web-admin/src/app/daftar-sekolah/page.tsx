@@ -15,6 +15,22 @@ export const metadata: Metadata = {
     description:
       'Ajukan pendaftaran sekolah Anda untuk mendapatkan akses Super Admin Sekolah dan mulai implementasikan pembelajaran berbasis AI.',
     url: '/daftar-sekolah',
+    type: 'website',
+    images: [
+      {
+        url: '/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'Pendaftaran Sekolah EduForge AI',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Daftarkan Sekolah Anda | EduForge AI',
+    description:
+      'Ajukan pendaftaran sekolah Anda untuk mendapatkan akses Super Admin Sekolah dan mulai implementasikan pembelajaran berbasis AI.',
+    images: ['/og-image.png'],
   },
 };
 

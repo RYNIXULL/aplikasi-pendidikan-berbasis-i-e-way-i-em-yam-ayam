@@ -15,6 +15,22 @@ export const metadata: Metadata = {
     description:
       'Ketentuan penggunaan platform EduForge AI dan Perjanjian Pemrosesan Data (Data Processing Agreement).',
     url: '/ketentuan',
+    type: 'website',
+    images: [
+      {
+        url: '/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'Syarat Layanan dan DPA EduForge AI',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Syarat Layanan & DPA | EduForge AI',
+    description:
+      'Ketentuan penggunaan platform EduForge AI dan Perjanjian Pemrosesan Data (Data Processing Agreement).',
+    images: ['/og-image.png'],
   },
 };
 
