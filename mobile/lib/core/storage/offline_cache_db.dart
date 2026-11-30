@@ -116,4 +116,10 @@ class OfflineCacheDatabase {
     final db = await _open();
     await db.delete('pending_progress_sync', where: 'material_id = ?', whereArgs: [materialId]);
   }
+
+  Future<void> clearAll() async {
+    final db = await _open();
+    await db.delete('cached_materials');
+    await db.delete('pending_progress_sync');
+  }
 }

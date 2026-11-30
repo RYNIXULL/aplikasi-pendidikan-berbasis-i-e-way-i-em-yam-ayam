@@ -206,6 +206,11 @@ class AuthController extends StateNotifier<AuthState> {
       // Clear local session regardless of network reachability
     } finally {
       await storage.clearTokens();
+      try {
+        await _ref.read(offlineCacheProvider).clearAll();
+      } catch (_) {
+        // Ignore offline SQLite cleanup errors in environments without sqflite plugin
+      }
       state = const AuthState(status: AuthStatus.unauthenticated);
     }
   }

@@ -39,7 +39,9 @@ class StudentAssessmentsScreen extends ConsumerWidget {
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
-    final maxAttempts = (assessment['maxAttempts'] as num?)?.toInt() ?? 1;
+    final rawMaxAttempts = (assessment['maxAttempts'] as num?)?.toInt() ?? 1;
+    final maxAttempts =
+        assessment['assessmentType']?.toString() == 'SCHEDULED_EXAM' ? 1 : rawMaxAttempts.clamp(1, 3);
     final assessmentStatus = (assessment['status'] ?? 'PUBLISHED').toString();
 
     final inProgress = attempts.cast<Map<String, dynamic>?>().firstWhere(
@@ -188,7 +190,9 @@ class StudentAssessmentsScreen extends ConsumerWidget {
                 final lastPct = lastAttempt != null
                     ? double.tryParse('${lastAttempt['percentage'] ?? ''}')
                     : null;
-                final maxAttempts = (a['maxAttempts'] as num?)?.toInt() ?? 1;
+                final rawMaxAttempts = (a['maxAttempts'] as num?)?.toInt() ?? 1;
+                final maxAttempts =
+                    a['assessmentType']?.toString() == 'SCHEDULED_EXAM' ? 1 : rawMaxAttempts.clamp(1, 3);
 
                 final subtitleParts = <String>[
                   if (cls['name'] != null) cls['name'].toString(),

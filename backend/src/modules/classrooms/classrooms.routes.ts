@@ -11,7 +11,6 @@ import { AppError } from '../../common/errors';
 import { requireAuth, requireRole } from '../../common/middleware/auth';
 import { validateBody } from '../../common/middleware/validate';
 import { sendSuccess } from '../../common/response';
-import { generateClassroomJoinCode } from '../../common/security/crypto';
 import { recordAuditLog } from '../../common/services/audit';
 
 const createClassroomSchema = z.object({
@@ -48,18 +47,6 @@ const updateMaterialSchema = z.object({
   syncLatestApprovedVersion: z.boolean().optional(),
 });
 
-async function createUniqueJoinCode(): Promise<string> {
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const code = generateClassroomJoinCode(8);
-    const exists = await prisma.classroom.findFirst({
-      where: { joinCode: code, deletedAt: null },
-      select: { id: true },
-    });
-    if (!exists) return code;
-  }
-  throw new AppError(500, 'INTERNAL_ERROR', 'Unable to allocate a unique classroom code.');
-}
-
 async function assertClassroomAccess(classroomId: string, userId: string, role: UserRole) {
   const classroom = await prisma.classroom.findFirst({
     where: { id: classroomId, deletedAt: null },
@@ -74,6 +61,9 @@ async function assertClassroomAccess(classroomId: string, userId: string, role: 
     return classroom;
   }
   if (role === UserRole.STUDENT) {
+    if (classroom.status !== ClassroomStatus.ACTIVE) {
+      throw new AppError(404, 'NOT_FOUND', 'Classroom not found.');
+    }
     const member = await prisma.classroomMember.findFirst({
       where: { classroomId, studentId: userId, status: MemberStatus.ACTIVE },
     });
@@ -82,7 +72,7 @@ async function assertClassroomAccess(classroomId: string, userId: string, role: 
     }
     return classroom;
   }
-  return classroom;
+  throw new AppError(403, 'FORBIDDEN', 'Access denied to this classroom.');
 }
 
 export const classroomsRouter = Router();
@@ -90,36 +80,16 @@ classroomsRouter.use(requireAuth);
 
 classroomsRouter.post(
   '/',
-  requireRole(UserRole.TEACHER),
+  requireRole(UserRole.SCHOOL_ADMIN),
   validateBody(createClassroomSchema),
-  async (req, res, next) => {
-    try {
-      const [joinCode, teacher] = await Promise.all([
-        createUniqueJoinCode(),
-        prisma.user.findUnique({ where: { id: req.auth!.userId }, select: { schoolId: true } }),
-      ]);
-      const classroom = await prisma.classroom.create({
-        data: {
-          schoolId: teacher?.schoolId ?? null,
-          teacherId: req.auth!.userId,
-          name: req.body.name,
-          subject: req.body.subject,
-          gradeLevel: req.body.gradeLevel,
-          description: req.body.description,
-          joinCode,
-        },
-      });
-      await recordAuditLog({
-        actorUserId: req.auth!.userId,
-        action: 'CLASSROOM_CREATED',
-        entityType: 'CLASSROOM',
-        entityId: classroom.id,
-        requestId: req.requestId,
-      });
-      sendSuccess(req, res, classroom, 201);
-    } catch (err) {
-      next(err);
-    }
+  async (_req, _res, next) => {
+    next(
+      new AppError(
+        403,
+        'FORBIDDEN',
+        'Pembuatan kelas hanya dapat dilakukan melalui panel Admin Sekolah / Waka Kurikulum.',
+      ),
+    );
   },
 );
 
@@ -127,62 +97,14 @@ classroomsRouter.post(
   '/join',
   requireRole(UserRole.STUDENT),
   validateBody(joinClassroomSchema),
-  async (req, res, next) => {
-    try {
-      const classroom = await prisma.classroom.findFirst({
-        where: {
-          joinCode: req.body.joinCode,
-          status: ClassroomStatus.ACTIVE,
-          joinCodeEnabled: true,
-          deletedAt: null,
-        },
-      });
-      if (!classroom) {
-        throw new AppError(404, 'CLASSROOM_CODE_INVALID', 'Classroom code is invalid or closed.');
-      }
-
-      const student = await prisma.user.findUnique({
-        where: { id: req.auth!.userId },
-        select: { schoolId: true },
-      });
-      if (classroom.schoolId && student?.schoolId && classroom.schoolId !== student.schoolId) {
-        throw new AppError(
-          403,
-          'FORBIDDEN',
-          'Kode kelas ini berasal dari sekolah yang berbeda.',
-        );
-      }
-
-      const existing = await prisma.classroomMember.findUnique({
-        where: {
-          classroomId_studentId: {
-            classroomId: classroom.id,
-            studentId: req.auth!.userId,
-          },
-        },
-      });
-
-      if (existing && existing.status === MemberStatus.ACTIVE) {
-        throw new AppError(409, 'CONFLICT', 'You are already enrolled in this classroom.');
-      }
-
-      const membership = existing
-        ? await prisma.classroomMember.update({
-            where: { id: existing.id },
-            data: { status: MemberStatus.ACTIVE, removedAt: null, joinedAt: new Date() },
-          })
-        : await prisma.classroomMember.create({
-            data: {
-              classroomId: classroom.id,
-              studentId: req.auth!.userId,
-              status: MemberStatus.ACTIVE,
-            },
-          });
-
-      sendSuccess(req, res, { classroom, membership }, 201);
-    } catch (err) {
-      next(err);
-    }
+  async (_req, _res, next) => {
+    next(
+      new AppError(
+        403,
+        'FORBIDDEN',
+        'Penempatan siswa ke kelas dikelola oleh Admin Sekolah / Waka Kurikulum.',
+      ),
+    );
   },
 );
 
@@ -253,50 +175,40 @@ classroomsRouter.get('/:id', async (req, res, next) => {
 
 classroomsRouter.patch(
   '/:id',
-  requireRole(UserRole.TEACHER),
+  requireRole(UserRole.SCHOOL_ADMIN),
   validateBody(updateClassroomSchema),
-  async (req, res, next) => {
-    try {
-      await assertClassroomAccess(req.params.id, req.auth!.userId, UserRole.TEACHER);
-      const updated = await prisma.classroom.update({
-        where: { id: req.params.id },
-        data: req.body,
-      });
-      sendSuccess(req, res, updated);
-    } catch (err) {
-      next(err);
-    }
+  async (_req, _res, next) => {
+    next(
+      new AppError(
+        403,
+        'FORBIDDEN',
+        'Perubahan data kelas hanya dapat dilakukan melalui panel Admin Sekolah / Waka Kurikulum.',
+      ),
+    );
   },
 );
 
-classroomsRouter.post('/:id/archive', requireRole(UserRole.TEACHER), async (req, res, next) => {
-  try {
-    await assertClassroomAccess(req.params.id, req.auth!.userId, UserRole.TEACHER);
-    const archived = await prisma.classroom.update({
-      where: { id: req.params.id },
-      data: { status: ClassroomStatus.ARCHIVED, joinCodeEnabled: false },
-    });
-    sendSuccess(req, res, archived);
-  } catch (err) {
-    next(err);
-  }
+classroomsRouter.post('/:id/archive', requireRole(UserRole.SCHOOL_ADMIN), async (_req, _res, next) => {
+  next(
+    new AppError(
+      403,
+      'FORBIDDEN',
+      'Pengarsipan atau penghapusan kelas hanya dapat dilakukan melalui panel Admin Sekolah / Waka Kurikulum.',
+    ),
+  );
 });
 
 classroomsRouter.post(
   '/:id/regenerate-code',
-  requireRole(UserRole.TEACHER),
-  async (req, res, next) => {
-    try {
-      await assertClassroomAccess(req.params.id, req.auth!.userId, UserRole.TEACHER);
-      const joinCode = await createUniqueJoinCode();
-      const updated = await prisma.classroom.update({
-        where: { id: req.params.id },
-        data: { joinCode },
-      });
-      sendSuccess(req, res, { id: updated.id, joinCode: updated.joinCode });
-    } catch (err) {
-      next(err);
-    }
+  requireRole(UserRole.SCHOOL_ADMIN),
+  async (_req, _res, next) => {
+    next(
+      new AppError(
+        403,
+        'FORBIDDEN',
+        'Pengelolaan akses kelas dilakukan oleh Admin Sekolah / Waka Kurikulum.',
+      ),
+    );
   },
 );
 
@@ -324,22 +236,15 @@ classroomsRouter.get('/:id/members', requireRole(UserRole.TEACHER), async (req, 
 
 classroomsRouter.delete(
   '/:id/members/:studentId',
-  requireRole(UserRole.TEACHER),
-  async (req, res, next) => {
-    try {
-      await assertClassroomAccess(req.params.id, req.auth!.userId, UserRole.TEACHER);
-      await prisma.classroomMember.updateMany({
-        where: {
-          classroomId: req.params.id,
-          studentId: req.params.studentId,
-          status: MemberStatus.ACTIVE,
-        },
-        data: { status: MemberStatus.REMOVED, removedAt: new Date() },
-      });
-      sendSuccess(req, res, { removed: true });
-    } catch (err) {
-      next(err);
-    }
+  requireRole(UserRole.SCHOOL_ADMIN),
+  async (_req, _res, next) => {
+    next(
+      new AppError(
+        403,
+        'FORBIDDEN',
+        'Penempatan atau pengeluaran siswa dari kelas dikelola oleh Admin Sekolah / Waka Kurikulum.',
+      ),
+    );
   },
 );
 

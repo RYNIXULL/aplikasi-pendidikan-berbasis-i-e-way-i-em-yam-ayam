@@ -157,6 +157,33 @@ describe('API Envelopes, Authentication & RBAC Enforcement', () => {
     expect(allowedPwdRes.body.error.code).toBe('VALIDATION_ERROR');
   });
 
+  it('enforces Waka Kurikulum / School Admin classroom governance (blocks TEACHER create & STUDENT self-join)', async () => {
+    const teacherCreate = await request(app)
+      .post('/api/v1/classrooms')
+      .set('Authorization', `Bearer ${teacherToken}`)
+      .send({ name: 'Biologi XI', subject: 'Biologi' });
+    expect(teacherCreate.status).toBe(403);
+    expect(teacherCreate.body.error.code).toBe('FORBIDDEN');
+
+    const studentJoin = await request(app)
+      .post('/api/v1/classrooms/join')
+      .set('Authorization', `Bearer ${studentToken}`)
+      .send({ joinCode: 'BIO7X9K2' });
+    expect(studentJoin.status).toBe(403);
+    expect(studentJoin.body.error.code).toBe('FORBIDDEN');
+
+    const teacherSchoolClassrooms = await request(app)
+      .post('/api/v1/school/classrooms')
+      .set('Authorization', `Bearer ${teacherToken}`)
+      .send({
+        name: 'Biologi XI',
+        subject: 'Biologi',
+        teacherId: '11111111-1111-4111-8111-111111111111',
+      });
+    expect(teacherSchoolClassrooms.status).toBe(403);
+    expect(teacherSchoolClassrooms.body.error.code).toBe('FORBIDDEN');
+  });
+
   it('rejects school registration without explicit UU PDP & parental consent confirmations', async () => {
     const res = await request(app).post('/api/v1/schools/register').send({
       schoolName: 'SMA Tanpa Consent',

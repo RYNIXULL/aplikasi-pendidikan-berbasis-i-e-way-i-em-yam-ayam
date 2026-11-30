@@ -28,7 +28,7 @@ const updateProfileSchema = z.object({
 });
 
 const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1),
+  currentPassword: z.string().min(1).max(128),
   newPassword: z
     .string()
     .min(8, 'Kata sandi baru minimal 8 karakter')
@@ -88,9 +88,24 @@ usersRouter.patch(
     try {
       const user = await prisma.user.findFirst({
         where: { id: req.auth!.userId, deletedAt: null },
+        include: { school: { select: { id: true, status: true, deletedAt: true } } },
       });
       if (!user || !(await verifyPassword(user.passwordHash, req.body.currentPassword))) {
         throw new AppError(401, 'AUTH_INVALID_CREDENTIALS', 'Kata sandi saat ini tidak sesuai.');
+      }
+      if (user.status !== 'ACTIVE') {
+        throw new AppError(403, 'FORBIDDEN', 'Akun Anda sedang ditangguhkan atau tidak aktif.');
+      }
+      if (
+        user.role !== 'ADMIN' &&
+        user.school &&
+        (user.school.deletedAt || user.school.status !== 'ACTIVE')
+      ) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'Sekolah Anda sedang ditangguhkan atau belum aktif.',
+        );
       }
 
       if (req.body.newPassword === req.body.currentPassword) {

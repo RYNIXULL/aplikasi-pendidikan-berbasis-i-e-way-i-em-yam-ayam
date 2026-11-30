@@ -42,3 +42,22 @@ const envSchema = z.object({
 export type AppEnv = z.infer<typeof envSchema>;
 
 export const env: AppEnv = envSchema.parse(process.env);
+
+if (env.NODE_ENV === 'production') {
+  const unsafeDefaults = [
+    ['JWT_ACCESS_SECRET', env.JWT_ACCESS_SECRET],
+    ['JWT_REFRESH_PEPPER', env.JWT_REFRESH_PEPPER],
+    ['INTERNAL_SERVICE_TOKEN', env.INTERNAL_SERVICE_TOKEN],
+    ['INTERNAL_HMAC_SECRET', env.INTERNAL_HMAC_SECRET],
+    ['S3_ACCESS_KEY_ID', env.S3_ACCESS_KEY_ID],
+    ['S3_SECRET_ACCESS_KEY', env.S3_SECRET_ACCESS_KEY],
+  ].filter(([, val]) => val.startsWith('dev-only-') || val.startsWith('dev_'));
+
+  if (unsafeDefaults.length > 0) {
+    throw new Error(
+      `Refusing to start in production with default development secrets: ${unsafeDefaults
+        .map(([k]) => k)
+        .join(', ')}`,
+    );
+  }
+}

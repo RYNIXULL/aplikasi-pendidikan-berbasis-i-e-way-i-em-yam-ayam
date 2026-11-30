@@ -1,6 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Prisma, SchoolLevel, SchoolStatus, UserRole, UserStatus } from '@prisma/client';
+import {
+  ClassroomStatus,
+  MemberStatus,
+  Prisma,
+  SchoolLevel,
+  SchoolStatus,
+  UserRole,
+  UserStatus,
+} from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../common/errors';
 import { requireAuth, requireRole } from '../../common/middleware/auth';
@@ -64,6 +72,40 @@ const updateSchoolUserSchema = z.object({
 const resetPasswordModeSchema = z.object({
   mode: z.enum(['RESET_LINK', 'TEMP_PASSWORD']).default('RESET_LINK'),
 });
+
+const createSchoolClassroomSchema = z.object({
+  name: z.string().trim().min(2).max(150),
+  subject: z.string().trim().min(2).max(100),
+  gradeLevel: z.string().trim().max(60).optional(),
+  description: z.string().trim().max(1000).optional(),
+  teacherId: z.string().uuid(),
+  studentIds: z.array(z.string().uuid()).max(200).optional(),
+});
+
+const updateSchoolClassroomSchema = z.object({
+  name: z.string().trim().min(2).max(150).optional(),
+  subject: z.string().trim().min(2).max(100).optional(),
+  gradeLevel: z.string().trim().max(60).nullable().optional(),
+  description: z.string().trim().max(1000).nullable().optional(),
+  teacherId: z.string().uuid().optional(),
+  status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
+});
+
+const assignClassroomMembersSchema = z.object({
+  studentIds: z.array(z.string().uuid()).min(1).max(200),
+});
+
+async function createUniqueSchoolClassroomCode(): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const code = generateClassroomJoinCode(8);
+    const exists = await prisma.classroom.findFirst({
+      where: { joinCode: code, deletedAt: null },
+      select: { id: true },
+    });
+    if (!exists) return code;
+  }
+  throw new AppError(500, 'INTERNAL_ERROR', 'Gagal mengalokasikan kode kelas unik.');
+}
 
 function generateTemporaryPassword(): string {
   return `Edu${generateClassroomJoinCode(6)}9!`;
@@ -736,7 +778,7 @@ schoolAdminRouter.get('/classrooms', async (req, res, next) => {
         },
         _count: {
           select: {
-            members: { where: { status: 'ACTIVE' } },
+            members: { where: { status: MemberStatus.ACTIVE } },
             materials: true,
             assessments: { where: { deletedAt: null } },
           },
@@ -744,6 +786,337 @@ schoolAdminRouter.get('/classrooms', async (req, res, next) => {
       },
     });
     sendSuccess(req, res, classrooms);
+  } catch (err) {
+    next(err);
+  }
+});
+
+schoolAdminRouter.post(
+  '/classrooms',
+  validateBody(createSchoolClassroomSchema),
+  async (req, res, next) => {
+    try {
+      const { school } = await requireActiveSchoolContext(req.auth!.userId);
+      const teacher = await prisma.user.findFirst({
+        where: {
+          id: req.body.teacherId,
+          schoolId: school.id,
+          role: UserRole.TEACHER,
+          status: UserStatus.ACTIVE,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (!teacher) {
+        throw new AppError(404, 'NOT_FOUND', 'Guru pengampu aktif tidak ditemukan di sekolah Anda.');
+      }
+
+      const uniqueStudentIds = Array.from(new Set<string>(req.body.studentIds ?? []));
+      if (uniqueStudentIds.length > 0) {
+        const validStudents = await prisma.user.count({
+          where: {
+            id: { in: uniqueStudentIds },
+            schoolId: school.id,
+            role: UserRole.STUDENT,
+            deletedAt: null,
+          },
+        });
+        if (validStudents !== uniqueStudentIds.length) {
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            'Terdapat siswa yang tidak valid atau bukan bagian dari sekolah Anda.',
+          );
+        }
+      }
+
+      const joinCode = await createUniqueSchoolClassroomCode();
+      const classroom = await prisma.classroom.create({
+        data: {
+          schoolId: school.id,
+          teacherId: teacher.id,
+          name: req.body.name,
+          subject: req.body.subject,
+          gradeLevel: req.body.gradeLevel,
+          description: req.body.description,
+          joinCode,
+          joinCodeEnabled: false,
+          ...(uniqueStudentIds.length > 0
+            ? {
+                members: {
+                  create: uniqueStudentIds.map((studentId) => ({
+                    studentId,
+                    status: MemberStatus.ACTIVE,
+                  })),
+                },
+              }
+            : {}),
+        },
+        include: {
+          teacher: {
+            select: { id: true, email: true, profile: { select: { fullName: true } } },
+          },
+          _count: {
+            select: {
+              members: { where: { status: MemberStatus.ACTIVE } },
+              materials: true,
+              assessments: { where: { deletedAt: null } },
+            },
+          },
+        },
+      });
+
+      await recordAuditLog({
+        actorUserId: req.auth!.userId,
+        action: 'SCHOOL_ADMIN_CLASSROOM_CREATED',
+        entityType: 'CLASSROOM',
+        entityId: classroom.id,
+        requestId: req.requestId,
+        ipAddress: req.ip,
+        metadata: {
+          schoolId: school.id,
+          teacherId: teacher.id,
+          initialStudents: uniqueStudentIds.length,
+        },
+      });
+
+      sendSuccess(req, res, classroom, 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schoolAdminRouter.patch(
+  '/classrooms/:classroomId',
+  validateBody(updateSchoolClassroomSchema),
+  async (req, res, next) => {
+    try {
+      const { school } = await requireActiveSchoolContext(req.auth!.userId);
+      const existing = await prisma.classroom.findFirst({
+        where: { id: req.params.classroomId, schoolId: school.id, deletedAt: null },
+      });
+      if (!existing) {
+        throw new AppError(404, 'NOT_FOUND', 'Kelas tidak ditemukan di sekolah Anda.');
+      }
+
+      if (req.body.teacherId) {
+        const teacher = await prisma.user.findFirst({
+          where: {
+            id: req.body.teacherId,
+            schoolId: school.id,
+            role: UserRole.TEACHER,
+            status: UserStatus.ACTIVE,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (!teacher) {
+          throw new AppError(404, 'NOT_FOUND', 'Guru pengampu aktif tidak ditemukan di sekolah Anda.');
+        }
+      }
+
+      const updated = await prisma.classroom.update({
+        where: { id: existing.id },
+        data: {
+          name: req.body.name,
+          subject: req.body.subject,
+          gradeLevel: req.body.gradeLevel,
+          description: req.body.description,
+          teacherId: req.body.teacherId,
+          status: req.body.status,
+          ...(req.body.status === ClassroomStatus.ARCHIVED ? { joinCodeEnabled: false } : {}),
+        },
+        include: {
+          teacher: {
+            select: { id: true, email: true, profile: { select: { fullName: true } } },
+          },
+          _count: {
+            select: {
+              members: { where: { status: MemberStatus.ACTIVE } },
+              materials: true,
+              assessments: { where: { deletedAt: null } },
+            },
+          },
+        },
+      });
+
+      await recordAuditLog({
+        actorUserId: req.auth!.userId,
+        action: 'SCHOOL_ADMIN_CLASSROOM_UPDATED',
+        entityType: 'CLASSROOM',
+        entityId: existing.id,
+        requestId: req.requestId,
+        ipAddress: req.ip,
+        metadata: { schoolId: school.id, teacherId: updated.teacherId, status: updated.status },
+      });
+
+      sendSuccess(req, res, updated);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schoolAdminRouter.delete('/classrooms/:classroomId', async (req, res, next) => {
+  try {
+    const { school } = await requireActiveSchoolContext(req.auth!.userId);
+    const existing = await prisma.classroom.findFirst({
+      where: { id: req.params.classroomId, schoolId: school.id, deletedAt: null },
+    });
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Kelas tidak ditemukan di sekolah Anda.');
+    }
+
+    await prisma.classroom.update({
+      where: { id: existing.id },
+      data: {
+        deletedAt: new Date(),
+        status: ClassroomStatus.ARCHIVED,
+        joinCodeEnabled: false,
+      },
+    });
+
+    await recordAuditLog({
+      actorUserId: req.auth!.userId,
+      action: 'SCHOOL_ADMIN_CLASSROOM_DELETED',
+      entityType: 'CLASSROOM',
+      entityId: existing.id,
+      requestId: req.requestId,
+      ipAddress: req.ip,
+      metadata: { schoolId: school.id, classroomName: existing.name },
+    });
+
+    sendSuccess(req, res, { deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+schoolAdminRouter.get('/classrooms/:classroomId/members', async (req, res, next) => {
+  try {
+    const { school } = await requireActiveSchoolContext(req.auth!.userId);
+    const existing = await prisma.classroom.findFirst({
+      where: { id: req.params.classroomId, schoolId: school.id, deletedAt: null },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Kelas tidak ditemukan di sekolah Anda.');
+    }
+
+    const members = await prisma.classroomMember.findMany({
+      where: { classroomId: existing.id, status: MemberStatus.ACTIVE },
+      include: {
+        student: {
+          select: {
+            id: true,
+            email: true,
+            status: true,
+            profile: { select: { fullName: true, gradeLevel: true } },
+          },
+        },
+      },
+      orderBy: { joinedAt: 'asc' },
+    });
+
+    sendSuccess(req, res, members);
+  } catch (err) {
+    next(err);
+  }
+});
+
+schoolAdminRouter.post(
+  '/classrooms/:classroomId/members',
+  validateBody(assignClassroomMembersSchema),
+  async (req, res, next) => {
+    try {
+      const { school } = await requireActiveSchoolContext(req.auth!.userId);
+      const existing = await prisma.classroom.findFirst({
+        where: { id: req.params.classroomId, schoolId: school.id, deletedAt: null },
+        select: { id: true },
+      });
+      if (!existing) {
+        throw new AppError(404, 'NOT_FOUND', 'Kelas tidak ditemukan di sekolah Anda.');
+      }
+
+      const uniqueStudentIds = Array.from(new Set<string>(req.body.studentIds));
+      const validStudents = await prisma.user.findMany({
+        where: {
+          id: { in: uniqueStudentIds },
+          schoolId: school.id,
+          role: UserRole.STUDENT,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (validStudents.length !== uniqueStudentIds.length) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'Sebagian siswa tidak ditemukan atau bukan anggota sekolah Anda.',
+        );
+      }
+
+      await prisma.$transaction(
+        uniqueStudentIds.map((studentId) =>
+          prisma.classroomMember.upsert({
+            where: {
+              classroomId_studentId: { classroomId: existing.id, studentId },
+            },
+            update: { status: MemberStatus.ACTIVE, removedAt: null, joinedAt: new Date() },
+            create: { classroomId: existing.id, studentId, status: MemberStatus.ACTIVE },
+          }),
+        ),
+      );
+
+      await recordAuditLog({
+        actorUserId: req.auth!.userId,
+        action: 'SCHOOL_ADMIN_CLASSROOM_MEMBERS_ADDED',
+        entityType: 'CLASSROOM',
+        entityId: existing.id,
+        requestId: req.requestId,
+        ipAddress: req.ip,
+        metadata: { schoolId: school.id, addedCount: uniqueStudentIds.length },
+      });
+
+      sendSuccess(req, res, { addedCount: uniqueStudentIds.length }, 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schoolAdminRouter.delete('/classrooms/:classroomId/members/:studentId', async (req, res, next) => {
+  try {
+    const { school } = await requireActiveSchoolContext(req.auth!.userId);
+    const existing = await prisma.classroom.findFirst({
+      where: { id: req.params.classroomId, schoolId: school.id, deletedAt: null },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Kelas tidak ditemukan di sekolah Anda.');
+    }
+
+    await prisma.classroomMember.updateMany({
+      where: {
+        classroomId: existing.id,
+        studentId: req.params.studentId,
+        status: MemberStatus.ACTIVE,
+      },
+      data: { status: MemberStatus.REMOVED, removedAt: new Date() },
+    });
+
+    await recordAuditLog({
+      actorUserId: req.auth!.userId,
+      action: 'SCHOOL_ADMIN_CLASSROOM_MEMBER_REMOVED',
+      entityType: 'CLASSROOM',
+      entityId: existing.id,
+      requestId: req.requestId,
+      ipAddress: req.ip,
+      metadata: { schoolId: school.id, studentId: req.params.studentId },
+    });
+
+    sendSuccess(req, res, { removed: true });
   } catch (err) {
     next(err);
   }

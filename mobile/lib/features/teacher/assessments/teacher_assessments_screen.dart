@@ -108,6 +108,7 @@ class _TeacherAssessmentsScreenState extends ConsumerState<TeacherAssessmentsScr
 
     String selectedContentId = approvedQuizzes.first['id'].toString();
     String assessmentType = 'SELF_QUIZ';
+    int maxAttempts = 1;
     bool publishNow = true;
     final titleCtrl = TextEditingController(text: (approvedQuizzes.first['title'] ?? '').toString());
     final durationMinCtrl = TextEditingController(text: '15');
@@ -161,12 +162,37 @@ class _TeacherAssessmentsScreenState extends ConsumerState<TeacherAssessmentsScr
                 decoration: const InputDecoration(labelText: 'Jenis Evaluasi'),
                 items: const [
                   DropdownMenuItem(value: 'SELF_QUIZ', child: Text('Kuis Mandiri')),
-                  DropdownMenuItem(value: 'EXAM', child: Text('Ujian')),
+                  DropdownMenuItem(value: 'SCHEDULED_EXAM', child: Text('Ujian')),
                   DropdownMenuItem(value: 'ASSIGNMENT', child: Text('Tugas')),
                 ],
                 onChanged: (v) {
-                  if (v != null) setSheetState(() => assessmentType = v);
+                  if (v != null) {
+                    setSheetState(() {
+                      assessmentType = v;
+                      if (v == 'SCHEDULED_EXAM') maxAttempts = 1;
+                    });
+                  }
                 },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int>(
+                isExpanded: true,
+                value: assessmentType == 'SCHEDULED_EXAM' ? 1 : maxAttempts,
+                decoration: InputDecoration(
+                  labelText: assessmentType == 'SCHEDULED_EXAM'
+                      ? 'Batas Percobaan (Terkunci 1x untuk Ujian)'
+                      : 'Batas Percobaan Siswa',
+                ),
+                items: const [
+                  DropdownMenuItem(value: 1, child: Text('1 kali percobaan (Disarankan)')),
+                  DropdownMenuItem(value: 2, child: Text('2 kali percobaan')),
+                  DropdownMenuItem(value: 3, child: Text('3 kali percobaan')),
+                ],
+                onChanged: assessmentType == 'SCHEDULED_EXAM'
+                    ? null
+                    : (v) {
+                        if (v != null) setSheetState(() => maxAttempts = v);
+                      },
               ),
               const SizedBox(height: 12),
               Row(
@@ -224,7 +250,7 @@ class _TeacherAssessmentsScreenState extends ConsumerState<TeacherAssessmentsScr
           'title': titleCtrl.text.trim(),
           'assessmentType': assessmentType,
           if (minutes != null && minutes > 0) 'timeLimitSeconds': minutes * 60,
-          'maxAttempts': 1,
+          'maxAttempts': assessmentType == 'SCHEDULED_EXAM' ? 1 : maxAttempts,
           'passingScore': passing.clamp(0, 100),
           'showExplanations': true,
         },

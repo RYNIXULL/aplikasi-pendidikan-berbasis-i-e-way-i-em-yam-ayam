@@ -6,7 +6,11 @@ export async function getTeacherAiQuotaStatus(teacherId: string) {
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
 
-  const [jobsToday, usageAgg] = await Promise.all([
+  const [teacher, jobsToday, usageAgg] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: teacherId },
+      select: { schoolId: true, school: { select: { aiDailyQuotaLimit: true } } },
+    }),
     prisma.generationJob.count({
       where: {
         teacherId,
@@ -25,13 +29,30 @@ export async function getTeacherAiQuotaStatus(teacherId: string) {
     }),
   ]);
 
+  const schoolDailyLimit = teacher?.school?.aiDailyQuotaLimit ?? env.AI_DAILY_JOB_QUOTA;
+  const effectiveDailyJobLimit = Math.min(env.AI_DAILY_JOB_QUOTA, schoolDailyLimit);
+
+  const schoolJobsToday = teacher?.schoolId
+    ? await prisma.generationJob.count({
+        where: {
+          teacher: { schoolId: teacher.schoolId },
+          createdAt: { gte: startOfDay },
+        },
+      })
+    : jobsToday;
+
   const tokensUsedToday = usageAgg._sum.totalTokens ?? 0;
   const estimatedCostTodayUsd = Number(usageAgg._sum.estimatedCostUsd ?? 0);
 
   return {
-    dailyJobLimit: env.AI_DAILY_JOB_QUOTA,
+    dailyJobLimit: effectiveDailyJobLimit,
     jobsUsedToday: jobsToday,
-    jobsRemainingToday: Math.max(0, env.AI_DAILY_JOB_QUOTA - jobsToday),
+    jobsRemainingToday: Math.max(
+      0,
+      Math.min(effectiveDailyJobLimit - jobsToday, schoolDailyLimit - schoolJobsToday),
+    ),
+    schoolDailyJobLimit: schoolDailyLimit,
+    schoolJobsUsedToday: schoolJobsToday,
     dailyTokenLimit: env.AI_DAILY_TOKEN_QUOTA,
     tokensUsedToday,
     tokensRemainingToday: Math.max(0, env.AI_DAILY_TOKEN_QUOTA - tokensUsedToday),

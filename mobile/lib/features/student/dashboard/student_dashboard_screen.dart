@@ -157,8 +157,8 @@ class StudentDashboardScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 14),
                 PrimaryButton(
-                  label: 'Gabung Kelas dengan Kode',
-                  icon: LucideIcons.keyRound,
+                  label: 'Lihat Kelas Saya',
+                  icon: LucideIcons.school,
                   onPressed: () => context.go('/student/classes'),
                 ),
                 const SizedBox(height: 20),
@@ -168,7 +168,8 @@ class StudentDashboardScreen extends ConsumerWidget {
                   const EmptyState(
                     icon: LucideIcons.bookOpen,
                     title: 'Belum Ada Materi',
-                    description: 'Bergabunglah ke kelas pengajar Anda untuk mulai belajar.',
+                    description:
+                        'Materi akan tampil setelah Anda ditempatkan ke kelas oleh Admin Sekolah / Waka Kurikulum.',
                   )
                 else
                   ...latestMaterials.whereType<Map>().map((raw) {

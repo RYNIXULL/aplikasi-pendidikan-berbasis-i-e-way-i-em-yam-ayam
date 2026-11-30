@@ -7,6 +7,7 @@ from app.exporters.pptx_exporter import build_pptx_bytes
 from app.extraction.extractors import extract_docx_bytes, extract_pdf_bytes, extract_pptx_bytes
 from app.generators.engine import run_content_generation, run_document_analysis
 from app.providers.factory import get_ai_provider
+from app.validation.pii_guard import sanitize_text_for_llm
 from app.schemas.contracts import (
     AnalyzeRequest,
     EmbeddingsRequest,
@@ -80,7 +81,11 @@ async def extract_document(req: ExtractRequest) -> ExtractResponse:
 )
 async def create_embeddings(req: EmbeddingsRequest) -> EmbeddingsResponse:
     provider = get_ai_provider()
-    vectors, usage = await provider.generate_embedding(texts=req.texts, output_dimensionality=768)
+    sanitized_texts = [sanitize_text_for_llm(t)[0] for t in req.texts]
+    vectors, usage = await provider.generate_embedding(
+        texts=sanitized_texts,
+        output_dimensionality=768,
+    )
     return EmbeddingsResponse(embeddings=vectors, usage=usage)
 
 

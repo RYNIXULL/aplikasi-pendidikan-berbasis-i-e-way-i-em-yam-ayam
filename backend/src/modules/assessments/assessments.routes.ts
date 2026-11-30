@@ -34,7 +34,7 @@ const createAssessmentSchema = z.object({
   instructions: z.string().trim().max(2000).optional(),
   assessmentType: z.nativeEnum(AssessmentType).default(AssessmentType.SELF_QUIZ),
   timeLimitSeconds: z.number().int().positive().nullable().optional(),
-  maxAttempts: z.number().int().min(1).max(20).default(1),
+  maxAttempts: z.number().int().min(1).max(3).default(1),
   passingScore: z.number().min(0).max(100).default(70),
   shuffleQuestions: z.boolean().default(false),
   showExplanations: z.boolean().default(true),
@@ -47,7 +47,7 @@ const updateAssessmentSchema = z.object({
   title: z.string().trim().min(2).max(255).optional(),
   instructions: z.string().trim().max(2000).nullable().optional(),
   timeLimitSeconds: z.number().int().positive().nullable().optional(),
-  maxAttempts: z.number().int().min(1).max(20).optional(),
+  maxAttempts: z.number().int().min(1).max(3).optional(),
   passingScore: z.number().min(0).max(100).optional(),
   shuffleQuestions: z.boolean().optional(),
   showExplanations: z.boolean().optional(),
@@ -149,6 +149,9 @@ assessmentsRouter.post(
 
       const totalPoints = questionsToCreate.reduce((sum, q) => sum + q.points, 0);
 
+      const effectiveMaxAttempts =
+        req.body.assessmentType === AssessmentType.SCHEDULED_EXAM ? 1 : req.body.maxAttempts;
+
       const assessment = await prisma.assessment.create({
         data: {
           classroomId: classroom.id,
@@ -158,7 +161,7 @@ assessmentsRouter.post(
           instructions: req.body.instructions,
           assessmentType: req.body.assessmentType,
           timeLimitSeconds: req.body.timeLimitSeconds ?? null,
-          maxAttempts: req.body.maxAttempts,
+          maxAttempts: effectiveMaxAttempts,
           passingScore: req.body.passingScore,
           totalPoints,
           shuffleQuestions: req.body.shuffleQuestions,
@@ -285,6 +288,26 @@ assessmentsRouter.get('/assessments/:id', requireAuth, async (req, res, next) =>
       throw new AppError(404, 'NOT_FOUND', 'Assessment not found.');
     }
 
+    const now = new Date();
+    if (assessment.availableFrom && now < assessment.availableFrom) {
+      throw new AppError(409, 'ASSESSMENT_CLOSED', 'Evaluasi belum dibuka sesuai jadwal.');
+    }
+
+    // For timed exams, require an active/prior attempt before exposing questions
+    if (assessment.assessmentType === AssessmentType.SCHEDULED_EXAM || assessment.timeLimitSeconds) {
+      const hasAttempt = await prisma.assessmentAttempt.findFirst({
+        where: { assessmentId: assessment.id, studentId: userId },
+        select: { id: true },
+      });
+      if (!hasAttempt) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'Mulai percobaan terlebih dahulu untuk melihat soal evaluasi berwaktu.',
+        );
+      }
+    }
+
     // Strip answer keys & explanations from student assessment payload
     sendSuccess(req, res, {
       ...assessment,
@@ -322,6 +345,10 @@ assessmentsRouter.patch(
         where: { id: assessment.id },
         data: {
           ...req.body,
+          ...(req.body.maxAttempts !== undefined &&
+          assessment.assessmentType === AssessmentType.SCHEDULED_EXAM
+            ? { maxAttempts: 1 }
+            : {}),
           availableFrom:
             req.body.availableFrom !== undefined
               ? req.body.availableFrom
@@ -423,26 +450,38 @@ assessmentsRouter.post(
 
       const inProgress = priorAttempts.find((a) => a.status === AttemptStatus.IN_PROGRESS);
       if (inProgress) {
-        sendSuccess(req, res, {
-          attempt: inProgress,
-          questions: assessment.questions.map((q) => ({
-            id: q.id,
-            questionOrder: q.questionOrder,
-            questionType: q.questionType,
-            difficulty: q.difficulty,
-            prompt: q.prompt,
-            options: q.options,
-            points: Number(q.points),
-          })),
-        });
-        return;
+        if (inProgress.expiresAt && now > inProgress.expiresAt) {
+          await prisma.assessmentAttempt.update({
+            where: { id: inProgress.id },
+            data: { status: AttemptStatus.SUBMITTED, submittedAt: now },
+          });
+        } else {
+          sendSuccess(req, res, {
+            attempt: inProgress,
+            questions: assessment.questions.map((q) => ({
+              id: q.id,
+              questionOrder: q.questionOrder,
+              questionType: q.questionType,
+              difficulty: q.difficulty,
+              prompt: q.prompt,
+              options: q.options,
+              points: Number(q.points),
+            })),
+          });
+          return;
+        }
       }
 
-      if (priorAttempts.length >= assessment.maxAttempts) {
+      const effectiveMaxAttempts =
+        assessment.assessmentType === AssessmentType.SCHEDULED_EXAM
+          ? 1
+          : Math.max(1, assessment.maxAttempts);
+
+      if (priorAttempts.length >= effectiveMaxAttempts) {
         throw new AppError(
           409,
           'DUPLICATE_SUBMISSION',
-          `Maximum allowed attempts (${assessment.maxAttempts}) already used.`,
+          `Batas maksimal percobaan (${effectiveMaxAttempts}x) telah terpakai.`,
         );
       }
 
@@ -450,15 +489,30 @@ assessmentsRouter.post(
         ? new Date(now.getTime() + assessment.timeLimitSeconds * 1000)
         : null;
 
-      const attempt = await prisma.assessmentAttempt.create({
-        data: {
-          assessmentId: assessment.id,
-          studentId,
-          attemptNumber: priorAttempts.length + 1,
-          status: AttemptStatus.IN_PROGRESS,
-          expiresAt,
-        },
-      });
+      let attempt;
+      try {
+        attempt = await prisma.assessmentAttempt.create({
+          data: {
+            assessmentId: assessment.id,
+            studentId,
+            attemptNumber: priorAttempts.length + 1,
+            status: AttemptStatus.IN_PROGRESS,
+            expiresAt,
+          },
+        });
+      } catch (createErr) {
+        if (
+          createErr instanceof Prisma.PrismaClientKnownRequestError &&
+          createErr.code === 'P2002'
+        ) {
+          throw new AppError(
+            409,
+            'DUPLICATE_SUBMISSION',
+            'Percobaan sudah tercatat. Silakan muat ulang halaman.',
+          );
+        }
+        throw createErr;
+      }
 
       sendSuccess(
         req,
@@ -490,12 +544,59 @@ assessmentsRouter.put(
   validateBody(saveAnswersSchema),
   async (req, res, next) => {
     try {
+      const studentId = req.auth!.userId;
       const attempt = await prisma.assessmentAttempt.findFirst({
-        where: { id: req.params.attemptId, studentId: req.auth!.userId },
+        where: { id: req.params.attemptId, studentId },
+        include: {
+          assessment: {
+            select: {
+              id: true,
+              classroomId: true,
+              status: true,
+              availableUntil: true,
+              deletedAt: true,
+              questions: { select: { id: true } },
+            },
+          },
+        },
       });
-      if (!attempt) throw new AppError(404, 'NOT_FOUND', 'Attempt not found.');
+      if (!attempt || attempt.assessment.deletedAt) {
+        throw new AppError(404, 'NOT_FOUND', 'Attempt not found.');
+      }
       if (attempt.status !== AttemptStatus.IN_PROGRESS) {
         throw new AppError(409, 'DUPLICATE_SUBMISSION', 'Attempt has already been submitted.');
+      }
+
+      const member = await prisma.classroomMember.findFirst({
+        where: {
+          classroomId: attempt.assessment.classroomId,
+          studentId,
+          status: MemberStatus.ACTIVE,
+        },
+        select: { id: true },
+      });
+      if (!member) {
+        throw new AppError(403, 'FORBIDDEN', 'You are no longer enrolled in this classroom.');
+      }
+
+      const now = new Date();
+      if (
+        attempt.assessment.status !== AssessmentStatus.PUBLISHED ||
+        (attempt.expiresAt && now > attempt.expiresAt) ||
+        (attempt.assessment.availableUntil && now > attempt.assessment.availableUntil)
+      ) {
+        throw new AppError(409, 'ASSESSMENT_CLOSED', 'Waktu pengerjaan telah berakhir atau evaluasi ditutup.');
+      }
+
+      const validQuestionIds = new Set(attempt.assessment.questions.map((q) => q.id));
+      for (const ans of req.body.answers as Array<{ questionId: string; studentAnswer: string | null }>) {
+        if (!validQuestionIds.has(ans.questionId)) {
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            'Soal tidak valid atau bukan bagian dari evaluasi ini.',
+          );
+        }
       }
 
       await prisma.$transaction(
@@ -507,7 +608,7 @@ assessmentsRouter.put(
                 questionId: ans.questionId,
               },
             },
-            update: { studentAnswer: ans.studentAnswer, answeredAt: new Date() },
+            update: { studentAnswer: ans.studentAnswer, answeredAt: now },
             create: {
               attemptId: attempt.id,
               questionId: ans.questionId,
@@ -568,6 +669,23 @@ assessmentsRouter.post(
         : AttemptStatus.GRADED;
 
       const updatedAttempt = await prisma.$transaction(async (tx) => {
+        const now = new Date();
+        const claimed = await tx.assessmentAttempt.updateMany({
+          where: { id: attempt.id, status: AttemptStatus.IN_PROGRESS },
+          data: {
+            status: finalStatus,
+            submittedAt: now,
+            gradedAt: finalStatus === AttemptStatus.GRADED ? now : null,
+            autoScore: graded.autoScore,
+            totalScore: finalScore.totalScore,
+            percentage: finalScore.percentage,
+            passed: finalStatus === AttemptStatus.GRADED ? finalScore.passed : null,
+          },
+        });
+        if (claimed.count === 0) {
+          throw new AppError(409, 'DUPLICATE_SUBMISSION', 'Attempt was already submitted.');
+        }
+
         for (const r of graded.results) {
           await tx.assessmentAnswer.upsert({
             where: { attemptId_questionId: { attemptId: attempt.id, questionId: r.questionId } },
@@ -587,19 +705,6 @@ assessmentsRouter.post(
           });
         }
 
-        const updated = await tx.assessmentAttempt.update({
-          where: { id: attempt.id },
-          data: {
-            status: finalStatus,
-            submittedAt: new Date(),
-            gradedAt: finalStatus === AttemptStatus.GRADED ? new Date() : null,
-            autoScore: graded.autoScore,
-            totalScore: finalScore.totalScore,
-            percentage: finalScore.percentage,
-            passed: finalStatus === AttemptStatus.GRADED ? finalScore.passed : null,
-          },
-        });
-
         await tx.learningActivity.create({
           data: {
             studentId,
@@ -611,7 +716,7 @@ assessmentsRouter.post(
           },
         });
 
-        return updated;
+        return tx.assessmentAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
       });
 
       sendSuccess(req, res, {
@@ -667,14 +772,35 @@ assessmentsRouter.get('/attempts/:attemptId', requireAuth, async (req, res, next
     if (!attempt) throw new AppError(404, 'NOT_FOUND', 'Attempt not found.');
 
     const { userId, role } = req.auth!;
-    if (role === UserRole.TEACHER && attempt.assessment.teacherId !== userId) {
+    if (role === UserRole.TEACHER) {
+      if (attempt.assessment.teacherId !== userId) {
+        throw new AppError(403, 'FORBIDDEN', 'Access denied to this assessment attempt.');
+      }
+    } else if (role === UserRole.STUDENT) {
+      if (attempt.studentId !== userId) {
+        throw new AppError(403, 'FORBIDDEN', 'You cannot view another student attempt.');
+      }
+    } else {
       throw new AppError(403, 'FORBIDDEN', 'Access denied to this assessment attempt.');
     }
-    if (role === UserRole.STUDENT && attempt.studentId !== userId) {
-      throw new AppError(403, 'FORBIDDEN', 'You cannot view another student attempt.');
-    }
 
-    sendSuccess(req, res, attempt);
+    const canSeeAnswers =
+      role === UserRole.TEACHER ||
+      (attempt.status !== AttemptStatus.IN_PROGRESS && attempt.assessment.showExplanations);
+
+    const safeAttempt = {
+      ...attempt,
+      answers: attempt.answers.map((a) => ({
+        ...a,
+        question: {
+          ...a.question,
+          correctAnswer: canSeeAnswers ? a.question.correctAnswer : null,
+          explanation: canSeeAnswers ? a.question.explanation : null,
+        },
+      })),
+    };
+
+    sendSuccess(req, res, safeAttempt);
   } catch (err) {
     next(err);
   }
@@ -805,11 +931,16 @@ assessmentsRouter.get('/attempts/:attemptId/result', requireAuth, async (req, re
     if (!attempt) throw new AppError(404, 'NOT_FOUND', 'Attempt not found.');
 
     const { userId, role } = req.auth!;
-    if (role === UserRole.STUDENT && attempt.studentId !== userId) {
-      throw new AppError(403, 'FORBIDDEN', 'You cannot access another student result.');
-    }
-    if (role === UserRole.TEACHER && attempt.assessment.teacherId !== userId) {
-      throw new AppError(403, 'FORBIDDEN', 'You do not own this assessment.');
+    if (role === UserRole.STUDENT) {
+      if (attempt.studentId !== userId) {
+        throw new AppError(403, 'FORBIDDEN', 'You cannot access another student result.');
+      }
+    } else if (role === UserRole.TEACHER) {
+      if (attempt.assessment.teacherId !== userId) {
+        throw new AppError(403, 'FORBIDDEN', 'You do not own this assessment.');
+      }
+    } else {
+      throw new AppError(403, 'FORBIDDEN', 'Access denied to this assessment result.');
     }
     if (attempt.status === AttemptStatus.IN_PROGRESS) {
       throw new AppError(409, 'CONFLICT', 'Submit the attempt before viewing results.');

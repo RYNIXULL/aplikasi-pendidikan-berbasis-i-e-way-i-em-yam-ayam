@@ -117,8 +117,10 @@ adminRouter.get('/overview', async (req, res, next) => {
           OR: [
             { entityType: 'SCHOOL' },
             { action: { startsWith: 'ADMIN_' } },
-            { action: { startsWith: 'SCHOOL_' } },
           ],
+          NOT: {
+            action: { startsWith: 'SCHOOL_ADMIN_' },
+          },
         },
         orderBy: { createdAt: 'desc' },
         take: 15,
@@ -684,6 +686,13 @@ adminRouter.patch('/users/:userId', validateBody(updateGovernanceAdminSchema), a
         'FORBIDDEN',
         'Platform Admin tidak diizinkan mengubah akun Guru atau Siswa (wewenang Super Admin Sekolah sesuai UU PDP).',
       );
+    }
+    const actor = await prisma.user.findFirst({
+      where: { id: req.auth!.userId, deletedAt: null },
+      select: { status: true },
+    });
+    if (!actor || actor.status !== UserStatus.ACTIVE) {
+      throw new AppError(403, 'FORBIDDEN', 'Akun Platform Admin Anda tidak aktif.');
     }
     if (target.id === req.auth!.userId && req.body.status === UserStatus.SUSPENDED) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Tidak dapat menangguhkan akun Anda sendiri.');

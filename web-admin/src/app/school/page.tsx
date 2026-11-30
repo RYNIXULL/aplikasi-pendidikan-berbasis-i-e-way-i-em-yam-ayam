@@ -84,8 +84,20 @@ interface SchoolClassroomRow {
   gradeLevel: string | null;
   joinCode: string;
   status: string;
-  teacher: { email: string; profile?: { fullName?: string } | null };
+  teacher: { id?: string; email: string; profile?: { fullName?: string } | null };
   _count: { members: number; materials: number; assessments: number };
+}
+
+interface ClassroomMemberRow {
+  id: string;
+  studentId: string;
+  joinedAt: string;
+  student: {
+    id: string;
+    email: string;
+    status: string;
+    profile?: { fullName?: string; gradeLevel?: string | null } | null;
+  };
 }
 
 interface SchoolAuditLogRow {
@@ -121,6 +133,8 @@ export default function SchoolAdminPage() {
 
   const [overview, setOverview] = useState<SchoolOverview | null>(null);
   const [users, setUsers] = useState<SchoolUserRow[]>([]);
+  const [allTeachers, setAllTeachers] = useState<SchoolUserRow[]>([]);
+  const [allStudents, setAllStudents] = useState<SchoolUserRow[]>([]);
   const [classrooms, setClassrooms] = useState<SchoolClassroomRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<SchoolAuditLogRow[]>([]);
 
@@ -133,6 +147,19 @@ export default function SchoolAdminPage() {
   const [deleteTarget, setDeleteTarget] = useState<SchoolUserRow | null>(null);
   const [resetTarget, setResetTarget] = useState<SchoolUserRow | null>(null);
   const [outputModal, setOutputModal] = useState<OnboardingOutputItem[] | null>(null);
+
+  const [createClassroomOpen, setCreateClassroomOpen] = useState(false);
+  const [deleteClassroomTarget, setDeleteClassroomTarget] = useState<SchoolClassroomRow | null>(null);
+  const [rosterTarget, setRosterTarget] = useState<SchoolClassroomRow | null>(null);
+  const [rosterMembers, setRosterMembers] = useState<ClassroomMemberRow[]>([]);
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [selectedStudentId, setSelectedStudentId] = useState('');
+  const [newClassroom, setNewClassroom] = useState({
+    name: '',
+    subject: '',
+    gradeLevel: '',
+    teacherId: '',
+  });
 
   const [newUser, setNewUser] = useState({
     fullName: '',
@@ -175,14 +202,18 @@ export default function SchoolAdminPage() {
       if (roleFilter) qs.set('role', roleFilter);
       if (statusFilter) qs.set('status', statusFilter);
 
-      const [ovRes, usrRes, clsRes, audRes] = await Promise.all([
+      const [ovRes, usrRes, teachersRes, studentsRes, clsRes, audRes] = await Promise.all([
         apiRequest<SchoolOverview>('/school/overview'),
         apiRequest<SchoolUserRow[]>(`/school/users?${qs.toString()}`),
+        apiRequest<SchoolUserRow[]>('/school/users?role=TEACHER&status=ACTIVE&limit=100'),
+        apiRequest<SchoolUserRow[]>('/school/users?role=STUDENT&status=ACTIVE&limit=100'),
         apiRequest<SchoolClassroomRow[]>('/school/classrooms'),
         apiRequest<SchoolAuditLogRow[]>('/school/audit-logs?limit=50'),
       ]);
       setOverview(ovRes.data);
       setUsers(usrRes.data);
+      setAllTeachers(teachersRes.data);
+      setAllStudents(studentsRes.data);
       setClassrooms(clsRes.data);
       setAuditLogs(audRes.data);
       const s = ovRes.data.school;
@@ -456,6 +487,122 @@ export default function SchoolAdminPage() {
     } catch (err) {
       showToast({
         message: err instanceof ApiError ? err.message : 'Gagal menyimpan profil sekolah.',
+        variant: 'error',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateClassroom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newClassroom.teacherId) {
+      showToast({ message: 'Pilih guru pengampu terlebih dahulu.', variant: 'warning' });
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiRequest('/school/classrooms', {
+        method: 'POST',
+        body: {
+          name: newClassroom.name.trim(),
+          subject: newClassroom.subject.trim(),
+          gradeLevel: newClassroom.gradeLevel.trim() || undefined,
+          teacherId: newClassroom.teacherId,
+        },
+      });
+      setCreateClassroomOpen(false);
+      setNewClassroom({ name: '', subject: '', gradeLevel: '', teacherId: '' });
+      showToast({
+        title: 'Kelas berhasil dibuat',
+        message: 'Kelas telah ditugaskan ke guru pengampu.',
+        variant: 'success',
+      });
+      await fetchAll();
+    } catch (err) {
+      showToast({
+        message: err instanceof ApiError ? err.message : 'Gagal membuat kelas.',
+        variant: 'error',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteClassroom = async () => {
+    if (!deleteClassroomTarget) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/school/classrooms/${deleteClassroomTarget.id}`, { method: 'DELETE' });
+      setDeleteClassroomTarget(null);
+      showToast({ message: 'Kelas berhasil dihapus dari daftar aktif sekolah.', variant: 'info' });
+      await fetchAll();
+    } catch (err) {
+      showToast({
+        message: err instanceof ApiError ? err.message : 'Gagal menghapus kelas.',
+        variant: 'error',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadRosterMembers = async (classroomId: string) => {
+    setRosterLoading(true);
+    try {
+      const res = await apiRequest<ClassroomMemberRow[]>(
+        `/school/classrooms/${classroomId}/members`,
+      );
+      setRosterMembers(res.data);
+    } catch (err) {
+      showToast({
+        message: err instanceof ApiError ? err.message : 'Gagal memuat daftar siswa kelas.',
+        variant: 'error',
+      });
+    } finally {
+      setRosterLoading(false);
+    }
+  };
+
+  const openRosterModal = (classroom: SchoolClassroomRow) => {
+    setRosterTarget(classroom);
+    setSelectedStudentId('');
+    void loadRosterMembers(classroom.id);
+  };
+
+  const handleAddStudentToClassroom = async () => {
+    if (!rosterTarget || !selectedStudentId) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/school/classrooms/${rosterTarget.id}/members`, {
+        method: 'POST',
+        body: { studentIds: [selectedStudentId] },
+      });
+      setSelectedStudentId('');
+      showToast({ message: 'Siswa berhasil ditempatkan ke kelas.', variant: 'success' });
+      await Promise.all([loadRosterMembers(rosterTarget.id), fetchAll()]);
+    } catch (err) {
+      showToast({
+        message: err instanceof ApiError ? err.message : 'Gagal menambahkan siswa ke kelas.',
+        variant: 'error',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveStudentFromClassroom = async (studentId: string) => {
+    if (!rosterTarget) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/school/classrooms/${rosterTarget.id}/members/${studentId}`, {
+        method: 'DELETE',
+      });
+      showToast({ message: 'Siswa dikeluarkan dari kelas.', variant: 'info' });
+      await Promise.all([loadRosterMembers(rosterTarget.id), fetchAll()]);
+    } catch (err) {
+      showToast({
+        message: err instanceof ApiError ? err.message : 'Gagal mengeluarkan siswa dari kelas.',
         variant: 'error',
       });
     } finally {
@@ -826,20 +973,38 @@ export default function SchoolAdminPage() {
         <div className="grid gap-6 lg:grid-cols-12">
           <div className="lg:col-span-7">
             <div className="clay-surface overflow-hidden">
-              <div className="flex items-center gap-2.5 border-b border-slate-100 px-6 py-4 dark:border-slate-800/80">
-                <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-                <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  Daftar Kelas Sekolah ({classrooms.length})
-                </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-6 py-4 dark:border-slate-800/80">
+                <div className="flex items-center gap-2.5">
+                  <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                  <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Manajemen Kelas &amp; Pembagian Guru ({classrooms.length})
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewClassroom({
+                      name: '',
+                      subject: '',
+                      gradeLevel: '',
+                      teacherId: allTeachers[0]?.id || '',
+                    });
+                    setCreateClassroomOpen(true);
+                  }}
+                  className="clay-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Buat Kelas
+                </button>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-100 bg-sky-50/50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60">
                     <tr>
                       <th className="px-5 py-3.5 font-bold">Kelas</th>
-                      <th className="px-5 py-3.5 font-bold">Guru</th>
-                      <th className="px-5 py-3.5 font-bold">Kode</th>
+                      <th className="px-5 py-3.5 font-bold">Guru Pengampu</th>
                       <th className="px-5 py-3.5 font-bold">Statistik</th>
+                      <th className="px-5 py-3.5 text-right font-bold">Kontrol</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -847,23 +1012,46 @@ export default function SchoolAdminPage() {
                       <tr key={c.id} className="hover:bg-sky-50/40 dark:hover:bg-slate-800/40">
                         <td className="px-5 py-3.5">
                           <p className="font-bold text-slate-900 dark:text-white">{c.name}</p>
-                          <p className="text-slate-500">{c.subject}</p>
+                          <p className="text-slate-500">
+                            {c.subject}
+                            {c.gradeLevel ? ` • ${c.gradeLevel}` : ''}
+                          </p>
                         </td>
                         <td className="px-5 py-3.5 text-slate-600 dark:text-slate-300">
                           {c.teacher.profile?.fullName || c.teacher.email}
                         </td>
-                        <td className="px-5 py-3.5 font-mono font-bold text-sky-600 dark:text-sky-400">
-                          {c.joinCode}
-                        </td>
                         <td className="px-5 py-3.5 tabular-nums text-slate-600 dark:text-slate-300">
                           {c._count.members} siswa • {c._count.materials} materi
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => openRosterModal(c)}
+                              title="Kelola Siswa Kelas"
+                              className="clay-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px]"
+                            >
+                              <Users className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                              Siswa
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setDeleteClassroomTarget(c)}
+                              title="Hapus Kelas"
+                              className="clay-btn-secondary flex h-8 w-8 items-center justify-center !rounded-xl p-0"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
                     {classrooms.length === 0 && (
                       <tr>
                         <td colSpan={4} className="px-5 py-8 text-center text-slate-500">
-                          Belum ada kelas dibuat oleh guru di sekolah Anda.
+                          Belum ada kelas. Klik tombol Buat Kelas untuk menugaskan guru dan menempatkan siswa.
                         </td>
                       </tr>
                     )}
@@ -1305,7 +1493,189 @@ export default function SchoolAdminPage() {
         )}
       </Modal>
 
-      {/* Delete Confirmation */}
+      {/* Create Classroom Modal (Waka Kurikulum / School Admin) */}
+      <Modal
+        open={createClassroomOpen}
+        onClose={() => setCreateClassroomOpen(false)}
+        title="Buat Kelas & Tugaskan Guru Pengampu"
+      >
+        <form onSubmit={handleCreateClassroom} className="space-y-4">
+          <div>
+            <label className="block text-xs font-bold">Nama Kelas</label>
+            <input
+              type="text"
+              required
+              placeholder="Contoh: Biologi XI IPA 1"
+              value={newClassroom.name}
+              onChange={(e) => setNewClassroom({ ...newClassroom, name: e.target.value })}
+              className={inputCls}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold">Mata Pelajaran</label>
+              <input
+                type="text"
+                required
+                placeholder="Contoh: Biologi"
+                value={newClassroom.subject}
+                onChange={(e) => setNewClassroom({ ...newClassroom, subject: e.target.value })}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold">Tingkat / Rombel</label>
+              <input
+                type="text"
+                placeholder="Contoh: Kelas XI IPA 1"
+                value={newClassroom.gradeLevel}
+                onChange={(e) => setNewClassroom({ ...newClassroom, gradeLevel: e.target.value })}
+                className={inputCls}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-bold">Guru Pengampu</label>
+            <select
+              required
+              value={newClassroom.teacherId}
+              onChange={(e) => setNewClassroom({ ...newClassroom, teacherId: e.target.value })}
+              className={inputCls}
+            >
+              <option value="">-- Pilih Guru Pengampu --</option>
+              {allTeachers.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.profile?.fullName || t.email}
+                  {t.profile?.subjectSpecialty ? ` (${t.profile.subjectSpecialty})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setCreateClassroomOpen(false)}
+              className="clay-btn-secondary px-4 py-2.5 text-xs"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="clay-btn-primary px-5 py-2.5 text-xs disabled:opacity-60"
+            >
+              Buat Kelas
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Manage Classroom Students Modal */}
+      <Modal
+        open={Boolean(rosterTarget)}
+        onClose={() => setRosterTarget(null)}
+        title={`Kelola Siswa — ${rosterTarget?.name || ''}`}
+      >
+        {rosterTarget && (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Guru Pengampu:{' '}
+              <strong>
+                {rosterTarget.teacher.profile?.fullName || rosterTarget.teacher.email}
+              </strong>{' '}
+              • {rosterTarget.subject}
+            </p>
+
+            <div className="flex gap-2">
+              <select
+                value={selectedStudentId}
+                onChange={(e) => setSelectedStudentId(e.target.value)}
+                className="clay-inset flex-1 px-3 py-2 text-xs"
+              >
+                <option value="">-- Pilih siswa untuk ditempatkan --</option>
+                {allStudents
+                  .filter((st) => !rosterMembers.some((m) => m.studentId === st.id))
+                  .map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.profile?.fullName || st.email}
+                      {st.profile?.gradeLevel ? ` (${st.profile.gradeLevel})` : ''}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                disabled={busy || !selectedStudentId}
+                onClick={() => void handleAddStudentToClassroom()}
+                className="clay-btn-primary px-4 py-2 text-xs disabled:opacity-50"
+              >
+                Tambah
+              </button>
+            </div>
+
+            <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-2xl border border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+              {rosterLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="h-5 w-5 animate-spin text-sky-600" />
+                </div>
+              ) : rosterMembers.length === 0 ? (
+                <p className="px-4 py-6 text-center text-xs text-slate-500">
+                  Belum ada siswa ditempatkan di kelas ini.
+                </p>
+              ) : (
+                rosterMembers.map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between px-4 py-2.5 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900 dark:text-white">
+                        {m.student.profile?.fullName || m.student.email}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {m.student.email}
+                        {m.student.profile?.gradeLevel ? ` • ${m.student.profile.gradeLevel}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRemoveStudentFromClassroom(m.studentId)}
+                      title="Keluarkan dari kelas"
+                      className="clay-btn-secondary flex h-8 w-8 items-center justify-center !rounded-xl p-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setRosterTarget(null)}
+                className="clay-btn-secondary px-4 py-2 text-xs"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Delete Classroom Confirmation */}
+      <ConfirmModal
+        open={Boolean(deleteClassroomTarget)}
+        onClose={() => setDeleteClassroomTarget(null)}
+        onConfirm={() => void handleDeleteClassroom()}
+        loading={busy}
+        danger
+        title="Hapus Kelas?"
+        description={`Kelas "${deleteClassroomTarget?.name || ''}" akan dihapus dari daftar aktif guru dan siswa. Riwayat nilai tetap tersimpan aman di sistem.`}
+        confirmLabel="Ya, Hapus Kelas"
+      />
+
+      {/* Delete User Confirmation */}
       <ConfirmModal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
