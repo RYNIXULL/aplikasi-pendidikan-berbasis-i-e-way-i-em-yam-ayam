@@ -1,7 +1,7 @@
 name: edu_ai_mobile
 description: AI-Powered Educational Learning Ecosystem for Teachers and Students.
 publish_to: 'none'
-version: 1.2.0+5
+version: 1.2.1+6
 
 environment:
   sdk: ^3.7.2
